@@ -1,7 +1,7 @@
 # Release: a tag v<version> (= the VERSION file) builds every platform, creates the GitHub release
 # and publishes the same version on warpzone.gg (wz publish, repository secret WARPZONE_PUBLISH_TOKEN).
 # libwarpzone and wz come from the Warpzone platform's releases at the version pinned in
-# packaging/warpzone/libwarpzone-version.
+# packaging/warpzone/libwarpzone-version. Run by hand (workflow_dispatch) it only builds.
 name: Release
 on:
   push:
@@ -109,6 +109,7 @@ jobs:
 
   release:
     needs: [version, linux, windows, macos, android, portmaster]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
