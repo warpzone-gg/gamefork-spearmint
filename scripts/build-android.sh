@@ -5,7 +5,7 @@
 # Tools (default: .toolchain/, fetched once; override with JAVA_HOME, ANDROID_SDK, NDK, SDLSRC):
 # JDK 17, Android SDK with build-tools 34, platform 34 and NDK r27c, SDL2 source 2.30.9. No Gradle.
 # Signing: ANDROID_KEYSTORE (default .state/android.keystore, git-ignored; made once when missing,
-# keep it: updates need the same key), its password ANDROID_KEYSTORE_PASSWORD, key alias q3a.
+# keep it: updates need the same key), its password ANDROID_KEYSTORE_PASSWORD or <keystore>.pass, alias q3a.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -91,7 +91,10 @@ find "$SDLSRC/android-project/app/src/main/java" android/src $W/gen -name '*.jav
 "$BT/zipalign" -f -p 4 $W/unsigned.apk $W/aligned.apk
 
 KS=${ANDROID_KEYSTORE:-.state/android.keystore}
-export KSPASS=${ANDROID_KEYSTORE_PASSWORD:-warpzone}
+# a local key's password: ANDROID_KEYSTORE_PASSWORD, else the git-ignored <keystore>.pass, else "android"
+KSPASS=${ANDROID_KEYSTORE_PASSWORD:-}
+[ -z "$KSPASS" ] && [ -f "$KS.pass" ] && KSPASS=$(cat "$KS.pass")
+export KSPASS=${KSPASS:-android}
 if [ ! -f "$KS" ]; then
 	mkdir -p "$(dirname "$KS")"
 	"$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KS" -storepass:env KSPASS -keypass:env KSPASS -alias q3a \

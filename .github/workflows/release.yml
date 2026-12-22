@@ -30,10 +30,12 @@ jobs:
 
   linux:
     needs: version
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    # Debian 12: glibc 2.36 and SDL 2.26, so the build runs on every current distribution and the Steam Deck
+    container: debian:12
     steps:
+      - run: apt-get update && apt-get install -y build-essential libsdl2-dev curl python3 git ca-certificates
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: scripts/build-release.sh linux
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: "dist/*/quake-iii-arena-*-linux-x86_64.tar.gz" }
@@ -76,9 +78,8 @@ jobs:
         run: |
           [ -n "$ANDROID_KEYSTORE_BASE64" ] || { echo "secret ANDROID_KEYSTORE_BASE64 is missing" >&2; exit 1; }
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-      - run: scripts/build-release.sh android
+      - run: ANDROID_SDK=$ANDROID_HOME scripts/build-release.sh android
         env:
-          ANDROID_SDK: ${{ env.ANDROID_HOME }}
           SDLSRC: ${{ github.workspace }}/.deps/src/SDL2-${{ env.SDL2_VERSION }}
           ANDROID_KEYSTORE: ${{ runner.temp }}/release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

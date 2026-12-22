@@ -7,10 +7,11 @@ on:
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    container: debian:12
     steps:
+      - run: apt-get update && apt-get install -y build-essential libsdl2-dev curl python3 git ca-certificates
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - run: scripts/build-release.sh linux
   windows:
     runs-on: ubuntu-24.04
