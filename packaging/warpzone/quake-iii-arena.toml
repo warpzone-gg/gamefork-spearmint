@@ -2,7 +2,7 @@
 # The release workflow (.github/workflows/release.yml) sends it with every release (wz publish).
 id = "quake-iii-arena"
 name = "Warpzone Arena"
-plays = "Quake III Arena or the free OpenArena"
+# plays = "Quake III Arena or the free OpenArena"   # once the pinned wz knows the key (Warpzone 0.3.83+)
 steamgriddb = 2255   # Quake III Arena (steamgriddb.com/game/2255)
 tagline = "The arena shooter with split screen for up to 12 players on controllers"
 description = """
