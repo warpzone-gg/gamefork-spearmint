@@ -93,6 +93,7 @@ vmCvar_t	g_podiumDist;
 vmCvar_t	g_podiumDrop;
 vmCvar_t	g_allowVote;
 vmCvar_t	g_teamAutoJoin;
+vmCvar_t	g_wzFillIn;
 vmCvar_t	g_teamForceBalance;
 vmCvar_t	g_banIPs;
 vmCvar_t	g_filterBan;
@@ -143,6 +144,7 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_friendlyFire, "g_friendlyFire", "0", CVAR_ARCHIVE, GCF_TRACK_CHANGE, RANGE_BOOL },
 
 	{ &g_teamAutoJoin, "g_teamAutoJoin", "0", CVAR_ARCHIVE, 0, RANGE_BOOL },
+	{ &g_wzFillIn, "g_wzFillIn", "1", CVAR_ARCHIVE, 0, RANGE_BOOL },
 	{ &g_teamForceBalance, "g_teamForceBalance", "0", CVAR_ARCHIVE, 0, RANGE_BOOL },
 
 	{ &g_warmup, "g_warmup", "20", CVAR_ARCHIVE, GCF_TRACK_CHANGE, RANGE_ALL },
@@ -807,7 +809,7 @@ void AddTournamentPlayer( void ) {
 		}
 		// never select the dedicated follow or scoreboard players
 		if ( player->sess.spectatorState == SPECTATOR_SCOREBOARD || 
-			player->sess.spectatorPlayer < 0  ) {
+			player->sess.spectatorPlayer < 0 || player->pers.wzSpectator ) {
 			continue;
 		}
 
@@ -1233,6 +1235,25 @@ void BeginIntermission( void ) {
 	// send the current scoring to all clients
 	SendScoreboardMessageToAllClients();
 
+	// Warpzone: final placements for ranked matches and leaderboards
+	// ("wz_matchend <gametype> <player>:<score> ..." best first; the engine
+	// maps players to Warpzone accounts and ignores it outside online rooms)
+	{
+		char	cmd[MAX_STRING_CHARS];
+
+		Com_sprintf( cmd, sizeof( cmd ), "wz_matchend %i", g_gametype.integer );
+		for ( i = 0; i < level.numConnectedPlayers; i++ ) {
+			gplayer_t *p = &level.players[ level.sortedPlayers[i] ];
+
+			if ( p->pers.connected != CON_CONNECTED || p->sess.sessionTeam == TEAM_SPECTATOR
+				|| ( g_entities[ level.sortedPlayers[i] ].r.svFlags & SVF_BOT ) ) {
+				continue;
+			}
+			Q_strcat( cmd, sizeof( cmd ), va( " %i:%i", level.sortedPlayers[i], p->ps.persistant[PERS_SCORE] ) );
+		}
+		Q_strcat( cmd, sizeof( cmd ), "\n" );
+		trap_Cmd_ExecuteText( EXEC_APPEND, cmd );
+	}
 }
 
 

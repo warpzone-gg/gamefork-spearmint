@@ -59,6 +59,52 @@ static cvar_t *in_nograb;
 static cvar_t *in_joystick[CL_MAX_SPLITVIEW] 			= {NULL};
 static cvar_t *in_joystickThreshold[CL_MAX_SPLITVIEW]	= {NULL};
 static cvar_t *in_joystickNo[CL_MAX_SPLITVIEW]			= {NULL};
+// Warpzone: every controller gets the next free local player, kept across hot-plugging
+static cvar_t *in_joystickAuto = NULL;
+static SDL_JoystickID in_autoJoyId[CL_MAX_SPLITVIEW];
+static qboolean in_autoJoyIdInit = qfalse;
+// Warpzone: players whose controller was unplugged, oldest first (they get the next controller back)
+static int in_padLostList[CL_MAX_SPLITVIEW];
+static int in_numPadLost;
+
+static qboolean IN_TouchEvent( const SDL_Event *e );
+static void IN_TouchUpdate( void );
+static int numVjoys;
+
+static void IN_PadLostRemove( int player ) {
+	int i, j;
+
+	for ( i = j = 0; i < in_numPadLost; i++ ) {
+		if ( in_padLostList[i] != player ) {
+			in_padLostList[j++] = in_padLostList[i];
+		}
+	}
+	in_numPadLost = j;
+}
+
+static void IN_PadLostAdd( int player ) {
+	IN_PadLostRemove( player );
+	if ( in_numPadLost < CL_MAX_SPLITVIEW ) {
+		in_padLostList[in_numPadLost++] = player;
+	}
+}
+
+// in_padLost "3 7" (1-based, oldest first), in_padPlayers = bit mask of players with a controller
+static void IN_PadUpdateCvars( void ) {
+	char	buf[64] = "";
+	int		i, mask = 0;
+
+	for ( i = 0; i < in_numPadLost; i++ ) {
+		Q_strcat( buf, sizeof( buf ), va( i ? " %d" : "%d", in_padLostList[i] + 1 ) );
+	}
+	for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+		if ( in_autoJoyIdInit && in_autoJoyId[i] != -1 ) {
+			mask |= 1 << i;
+		}
+	}
+	Cvar_Set( "in_padLost", buf );
+	Cvar_Set( "in_padPlayers", va( "%d", mask ) );
+}
 
 static int vidRestartTime = 0;
 
@@ -249,6 +295,7 @@ static keyNum_t IN_TranslateSDLToQ3Key( SDL_Keysym *keysym, qboolean down )
 			case SDLK_KP_8:         key = K_KP_UPARROW;    break;
 			case SDLK_UP:           key = K_UPARROW;       break;
 			case SDLK_ESCAPE:       key = K_ESCAPE;        break;
+			case SDLK_AC_BACK:      key = K_ESCAPE;        break;	// Android back
 			case SDLK_KP_ENTER:     key = K_KP_ENTER;      break;
 			case SDLK_RETURN:       key = K_ENTER;         break;
 			case SDLK_TAB:          key = K_TAB;           break;
@@ -720,6 +767,10 @@ static void IN_InitJoystick( void )
 	// Update cvar on in_restart or controller add/remove.
 	Cvar_Set( "in_availableJoysticks", buf );
 
+	if ( in_joystickAuto && in_joystickAuto->integer ) {
+		joyEnabled = qtrue;
+	}
+
 	if ( !joyEnabled ) {
 		Com_DPrintf( "Joystick is not active.\n" );
 		return;
@@ -765,8 +816,92 @@ static void IN_InitJoystick( void )
 		}
 	}
 
+	if ( in_joystickAuto && in_joystickAuto->integer ) {
+		int devForPlayer[CL_MAX_SPLITVIEW];
+		qboolean devTaken[256];
+
+		if ( !in_autoJoyIdInit ) {
+			for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+				in_autoJoyId[i] = -1;
+			}
+			in_autoJoyIdInit = qtrue;
+		}
+
+		Com_Memset( devTaken, 0, sizeof( devTaken ) );
+
+		// players keep the controller they had
+		for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+			devForPlayer[i] = -1;
+			if ( in_autoJoyId[i] == -1 ) {
+				continue;
+			}
+			for ( j = 0; j < total && j < 256; j++ ) {
+				if ( SDL_JoystickGetDeviceInstanceID( j ) == in_autoJoyId[i] ) {
+					devForPlayer[i] = j;
+					devTaken[j] = qtrue;
+					break;
+				}
+			}
+			if ( devForPlayer[i] == -1 ) {
+				Com_Printf( "Controller of player %d disconnected.\n", i + 1 );
+				in_autoJoyId[i] = -1;
+				IN_PadLostAdd( i );
+			}
+		}
+
+		// new controllers take the first free player; players who lost theirs come first
+		for ( j = 0; j < total && j < 256; j++ ) {
+			if ( devTaken[j] ) {
+				continue;
+			}
+			while ( in_numPadLost > 0 && devForPlayer[in_padLostList[0]] != -1 ) {
+				IN_PadLostRemove( in_padLostList[0] );
+			}
+			if ( in_numPadLost > 0 ) {
+				i = in_padLostList[0];
+				IN_PadLostRemove( i );
+				devForPlayer[i] = j;
+				in_autoJoyId[i] = SDL_JoystickGetDeviceInstanceID( j );
+				Com_Printf( "Controller %s is player %d again.\n", SDL_JoystickNameForIndex( j ), i + 1 );
+				continue;
+			}
+			for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+				if ( devForPlayer[i] == -1 ) {
+					devForPlayer[i] = j;
+					in_autoJoyId[i] = SDL_JoystickGetDeviceInstanceID( j );
+					Com_Printf( "Controller %s is player %d.\n", SDL_JoystickNameForIndex( j ), i + 1 );
+					break;
+				}
+			}
+		}
+
+		for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+			if ( devForPlayer[i] == -1 ) {
+				continue;
+			}
+
+			stick[i] = SDL_JoystickOpen( devForPlayer[i] );
+			if ( stick[i] == NULL ) {
+				Com_DPrintf( "Opening joystick for player %d failed.\n", i+1 );
+				continue;
+			}
+
+			SDL_JoystickGetGUIDString( SDL_JoystickGetGUID(stick[i]), guid, sizeof ( guid ) );
+
+			if ( !CL_OpenJoystickRemap( i, SDL_JoystickNameForIndex(devForPlayer[i]), guid ) ) {
+				if ( !IN_SetGameControllerDefaults( i, devForPlayer[i] ) ) {
+					Com_Printf( "No joystick remap found for %s (GUID: %s)\n",
+							SDL_JoystickNameForIndex(devForPlayer[i]), guid );
+				}
+			}
+		}
+
+		Cvar_Set( "in_numControllers", va( "%d", total ) );
+		IN_PadUpdateCvars();
+	}
+
 	for (i = 0; i < CL_MAX_SPLITVIEW; i++) {
-		if( !in_joystick[i]->integer ) {
+		if( !in_joystick[i]->integer || ( in_joystickAuto && in_joystickAuto->integer ) ) {
 			continue;
 		}
 
@@ -1001,6 +1136,9 @@ static void IN_ProcessEvents( void )
 
 	while( SDL_PollEvent( &e ) )
 	{
+		if ( IN_TouchEvent( &e ) )
+			continue;
+
 		switch( e.type )
 		{
 			case SDL_KEYDOWN:
@@ -1259,10 +1397,14 @@ static void IN_ProcessEvents( void )
 
 			case SDL_CONTROLLERDEVICEADDED:
 			case SDL_CONTROLLERDEVICEREMOVED:
-#if 0 // ZTM: TODO
-				if (in_joystick->integer)
+				break;
+
+			// Warpzone: controllers come and go while playing
+			case SDL_JOYDEVICEADDED:
+			case SDL_JOYDEVICEREMOVED:
+				if ( in_joystickAuto && in_joystickAuto->integer ) {
 					IN_InitJoystick();
-#endif
+				}
 				break;
 
 			case SDL_QUIT:
@@ -1354,6 +1496,23 @@ void IN_Frame( void )
 	qboolean systemCursor;
 	int x, y;
 
+	// Warpzone: the display's refresh rate for com_frameSmooth (it can change while
+	// running, e.g. when Android switches the phone's screen to the 60 Hz we asked for)
+	{
+		static int nextCheck;
+		SDL_DisplayMode dm;
+
+		if ( SDL_window && Sys_Milliseconds() >= nextCheck ) {
+			int display = SDL_GetWindowDisplayIndex( SDL_window );
+
+			nextCheck = Sys_Milliseconds() + 2000;
+
+			if ( SDL_GetCurrentDisplayMode( display < 0 ? 0 : display, &dm ) == 0 ) {
+				com_refreshRate = dm.refresh_rate;
+			}
+		}
+	}
+
 	IN_JoyMove( );
 
 	// If not DISCONNECTED (main menu) or ACTIVE (in game), we're loading
@@ -1384,6 +1543,7 @@ void IN_Frame( void )
 	else
 		IN_ActivateMouse( cls.glconfig.isFullscreen );
 
+	IN_TouchUpdate( );
 	IN_ProcessEvents( );
 
 	// Set event time for next frame to earliest possible time an event could happen
@@ -1402,6 +1562,618 @@ void IN_Frame( void )
 		Cbuf_AddText( "vid_restart\n" );
 	}
 }
+
+/*
+===============
+IN_PadSeat_f
+
+Warpzone: in_padseat <from> <to> (1-based) hands player <from>'s controller to player <to>,
+who has none (a free controller takes over the seat of a player whose controller was lost).
+in_padforget <n>: player <n> no longer waits for a controller.
+===============
+*/
+static void IN_PadSeat_f( void ) {
+	int from = atoi( Cmd_Argv( 1 ) ) - 1, to = atoi( Cmd_Argv( 2 ) ) - 1;
+
+	if ( Cmd_Argc() < 3 || from < 0 || to < 0 || from >= CL_MAX_SPLITVIEW || to >= CL_MAX_SPLITVIEW
+		|| from == to || !in_autoJoyIdInit ) {
+		Com_Printf( "usage: in_padseat <from player> <to player>\n" );
+		return;
+	}
+	if ( in_autoJoyId[from] == -1 || in_autoJoyId[to] != -1 ) {
+		Com_Printf( "in_padseat: player %d has no controller or player %d has one\n", from + 1, to + 1 );
+		return;
+	}
+	in_autoJoyId[to] = in_autoJoyId[from];
+	in_autoJoyId[from] = -1;
+	IN_PadLostRemove( to );
+	Com_Printf( "Controller of player %d takes over player %d.\n", from + 1, to + 1 );
+	IN_InitJoystick();
+	IN_PadUpdateCvars();
+}
+
+static void IN_PadForget_f( void ) {
+	IN_PadLostRemove( atoi( Cmd_Argv( 1 ) ) - 1 );
+	IN_PadUpdateCvars();
+}
+
+#if SDL_VERSION_ATLEAST( 2, 0, 14 )
+/*
+===============
+Warpzone: virtual controllers for automated tests (in_vjoy_add, in_vjoy_button, in_vjoy_axis)
+===============
+*/
+#define MAX_VJOYS 16
+static SDL_Joystick *vjoy[MAX_VJOYS];
+
+static void IN_VJoyAdd_f( void ) {
+	int n = Cmd_Argc() > 1 ? atoi( Cmd_Argv( 1 ) ) : 1;
+
+	SDL_InitSubSystem( SDL_INIT_JOYSTICK );
+
+	while ( n-- > 0 && numVjoys < MAX_VJOYS ) {
+		int dev = SDL_JoystickAttachVirtual( SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+			SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0 );
+		if ( dev < 0 ) {
+			Com_Printf( "in_vjoy_add: %s\n", SDL_GetError() );
+			return;
+		}
+		vjoy[numVjoys] = SDL_JoystickOpen( dev );
+		Com_Printf( "Virtual controller %d attached (device %d)\n", numVjoys, dev );
+		numVjoys++;
+	}
+}
+
+static void IN_VJoyButton_f( void ) {
+	int i = atoi( Cmd_Argv( 1 ) );
+
+	if ( Cmd_Argc() < 4 || i < 0 || i >= numVjoys || !vjoy[i] ) {
+		Com_Printf( "usage: in_vjoy_button <controller> <SDL button> <0|1>\n" );
+		return;
+	}
+	SDL_JoystickSetVirtualButton( vjoy[i], atoi( Cmd_Argv( 2 ) ), atoi( Cmd_Argv( 3 ) ) );
+}
+
+static void IN_VJoyAxis_f( void ) {
+	int i = atoi( Cmd_Argv( 1 ) );
+
+	if ( Cmd_Argc() < 4 || i < 0 || i >= numVjoys || !vjoy[i] ) {
+		Com_Printf( "usage: in_vjoy_axis <controller> <SDL axis> <-32768..32767>\n" );
+		return;
+	}
+	SDL_JoystickSetVirtualAxis( vjoy[i], atoi( Cmd_Argv( 2 ) ), atoi( Cmd_Argv( 3 ) ) );
+}
+
+// in_vjoy_remove <controller>: unplug a virtual controller (in_vjoy_add plugs a new one in)
+static void IN_VJoyRemove_f( void ) {
+	int i = atoi( Cmd_Argv( 1 ) ), d;
+	SDL_JoystickID id;
+
+	if ( Cmd_Argc() < 2 || i < 0 || i >= numVjoys || !vjoy[i] ) {
+		Com_Printf( "usage: in_vjoy_remove <controller>\n" );
+		return;
+	}
+	id = SDL_JoystickInstanceID( vjoy[i] );
+	SDL_JoystickClose( vjoy[i] );
+	vjoy[i] = NULL;
+	for ( d = 0; d < SDL_NumJoysticks(); d++ ) {
+		if ( SDL_JoystickGetDeviceInstanceID( d ) == id ) {
+			SDL_JoystickDetachVirtual( d );
+			Com_Printf( "Virtual controller %d detached\n", i );
+			return;
+		}
+	}
+}
+#endif
+
+/*
+===============
+Warpzone: on-screen touch controls (Android)
+
+In a match on a touchscreen with no controller, the screen is a controller of its own: a virtual
+game controller (so the player's pad binds apply, START drops in, the menus see one more pad)
+plus drag-to-look as that player's mouse. Left side: a floating move stick. Right side: buttons,
+and dragging anywhere else (or on FIRE) turns the view. In the menus touch stays the mouse.
+in_touch 0 off, 1 on a touchscreen (default on Android), 2 always (tests: in_touch_sim).
+===============
+*/
+#if SDL_VERSION_ATLEAST( 2, 0, 14 )
+#define TOUCH_FINGERS 10
+
+typedef enum { TB_BUTTON, TB_AXIS } touchKind_t;
+
+typedef struct {
+	const char *image;
+	touchKind_t kind;
+	int id;				// SDL_GameControllerButton or SDL_GameControllerAxis
+	float x, y, r;		// centre in units from the left/top (>= 0) or right/bottom (< 0), radius
+	qhandle_t shader;
+	int fingers;		// how many fingers hold it
+	qboolean fresh;		// pressed since the last frame: a quick tap is let go one frame later
+	qboolean release;	// that late release
+} touchButton_t;
+
+static touchButton_t touchButtons[] = {
+	{ "gfx/wz/touch_fire",   TB_AXIS,   SDL_CONTROLLER_AXIS_TRIGGERRIGHT,   -2.0f, -3.2f, 1.0f },
+	{ "gfx/wz/touch_jump",   TB_BUTTON, SDL_CONTROLLER_BUTTON_A,            -1.0f, -1.3f, 0.75f },
+	{ "gfx/wz/touch_crouch", TB_BUTTON, SDL_CONTROLLER_BUTTON_B,            -2.8f, -0.9f, 0.6f },
+	{ "gfx/wz/touch_next",   TB_BUTTON, SDL_CONTROLLER_BUTTON_Y,            -3.6f, -2.5f, 0.55f },
+	{ "gfx/wz/touch_prev",   TB_BUTTON, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, -4.3f, -1.1f, 0.5f },
+	{ "gfx/wz/touch_zoom",   TB_AXIS,   SDL_CONTROLLER_AXIS_TRIGGERLEFT,    -0.9f, -4.9f, 0.5f },
+	{ "gfx/wz/touch_use",    TB_BUTTON, SDL_CONTROLLER_BUTTON_X,            -2.4f, -5.0f, 0.5f },
+	{ "gfx/wz/touch_menu",   TB_BUTTON, SDL_CONTROLLER_BUTTON_START,         0.7f,  0.7f, 0.45f },
+	{ "gfx/wz/touch_scores", TB_BUTTON, SDL_CONTROLLER_BUTTON_BACK,          1.8f,  0.7f, 0.45f },
+};
+
+typedef enum { TF_NONE, TF_STICK, TF_LOOK, TF_BUTTON, TF_DEAD } touchFingerUse_t;
+
+typedef struct {
+	SDL_FingerID id;
+	touchFingerUse_t use;
+	int button;			// TF_BUTTON
+	float x, y;			// pixels
+} touchFinger_t;
+
+static cvar_t *in_touch, *in_touchAlpha, *in_touchSize, *in_touchLook;
+static SDL_Joystick *touchJoy;
+static touchFinger_t touchFinger[TOUCH_FINGERS];
+static qboolean touchStickOn;
+static float touchStickX, touchStickY, touchKnobX, touchKnobY;	// pixels
+static float touchLookRestX, touchLookRestY;
+static qhandle_t touchRingShader, touchKnobShader;
+static qboolean touchWasActive;
+
+static float IN_TouchUnit( void ) {
+	int w = cls.glconfig.vidWidth, h = cls.glconfig.vidHeight;
+	float s = in_touchSize ? Com_Clamp( 0.5f, 2.0f, in_touchSize->value ) : 1.0f;
+
+	return ( w < h ? w : h ) / 7.0f * s;
+}
+
+static void IN_TouchButtonPos( const touchButton_t *b, float *x, float *y, float *r ) {
+	float u = IN_TouchUnit();
+
+	*x = b->x >= 0 ? b->x * u : cls.glconfig.vidWidth + b->x * u;
+	*y = b->y >= 0 ? b->y * u : cls.glconfig.vidHeight + b->y * u;
+	*r = b->r * u;
+}
+
+static void IN_TouchStickHome( float *x, float *y ) {
+	float u = IN_TouchUnit();
+
+	*x = 2.0f * u;
+	*y = cls.glconfig.vidHeight - 2.0f * u;
+}
+
+// local player the touch controller plays, -1 before it has one
+static int IN_TouchPlayer( void ) {
+	SDL_JoystickID id;
+	int i;
+
+	if ( !touchJoy || !in_autoJoyIdInit ) {
+		return -1;
+	}
+	id = SDL_JoystickInstanceID( touchJoy );
+	for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+		if ( in_autoJoyId[i] == id ) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// controllers other than the touch one (and the test pads)
+static int IN_TouchRealPads( void ) {
+	int n = SDL_NumJoysticks() - numVjoys - ( touchJoy ? 1 : 0 );
+
+	return n > 0 ? n : 0;
+}
+
+// the overlay is up: in a match, not in a menu, on a touchscreen, and the screen is (or would be) a pad
+static qboolean IN_TouchActive( void ) {
+	if ( !in_touch || !in_touch->integer || clc.state != CA_ACTIVE || ( Mouse_GetState( 0 ) & MOUSE_CGAME ) ) {
+		return qfalse;
+	}
+	if ( in_touch->integer < 2 && SDL_GetNumTouchDevices() <= 0 ) {
+		return qfalse;
+	}
+	return touchJoy != NULL || IN_TouchRealPads() == 0;
+}
+
+static void IN_TouchApplyButton( touchButton_t *tb ) {
+	if ( !touchJoy ) {
+		return;
+	}
+	if ( tb->kind == TB_AXIS ) {
+		SDL_JoystickSetVirtualAxis( touchJoy, tb->id, tb->fingers ? 32767 : 0 );
+	} else {
+		SDL_JoystickSetVirtualButton( touchJoy, tb->id, tb->fingers ? 1 : 0 );
+	}
+}
+
+static void IN_TouchSetButton( int b, qboolean down ) {
+	touchButton_t *tb = &touchButtons[b];
+
+	tb->fingers += down ? 1 : -1;
+	if ( tb->fingers < 0 ) {
+		tb->fingers = 0;
+	}
+	if ( down ) {
+		tb->fresh = qtrue;
+		tb->release = qfalse;
+	} else if ( !tb->fingers && tb->fresh ) {
+		// the controller is read once a frame: keep a quick tap down until it has been seen
+		tb->release = qtrue;
+		return;
+	}
+	IN_TouchApplyButton( tb );
+}
+
+static void IN_TouchSetStick( void ) {
+	float r = IN_TouchUnit() * 1.2f, dx = 0, dy = 0, len;
+
+	if ( touchStickOn ) {
+		dx = touchKnobX - touchStickX;
+		dy = touchKnobY - touchStickY;
+		len = sqrt( dx * dx + dy * dy );
+		if ( len > r ) {
+			dx *= r / len;
+			dy *= r / len;
+		}
+		touchKnobX = touchStickX + dx;
+		touchKnobY = touchStickY + dy;
+	}
+	if ( touchJoy ) {
+		SDL_JoystickSetVirtualAxis( touchJoy, SDL_CONTROLLER_AXIS_LEFTX, (Sint16)( 32767 * dx / r ) );
+		SDL_JoystickSetVirtualAxis( touchJoy, SDL_CONTROLLER_AXIS_LEFTY, (Sint16)( 32767 * dy / r ) );
+	}
+}
+
+static void IN_TouchReleaseAll( void ) {
+	int i;
+
+	for ( i = 0; i < TOUCH_FINGERS; i++ ) {
+		if ( touchFinger[i].use != TF_NONE ) {
+			touchFinger[i].use = TF_DEAD;	// ignored until lifted
+		}
+	}
+	for ( i = 0; i < ARRAY_LEN( touchButtons ); i++ ) {
+		touchButtons[i].fingers = 0;
+		touchButtons[i].fresh = touchButtons[i].release = qfalse;
+		IN_TouchApplyButton( &touchButtons[i] );
+	}
+	touchStickOn = qfalse;
+	IN_TouchSetStick();
+}
+
+static void IN_TouchAttach( void ) {
+	SDL_VirtualJoystickDesc desc;
+	int dev;
+
+	if ( touchJoy ) {
+		return;
+	}
+	SDL_InitSubSystem( SDL_INIT_JOYSTICK );
+	Com_Memset( &desc, 0, sizeof( desc ) );
+	desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+	desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+	desc.naxes = SDL_CONTROLLER_AXIS_MAX;
+	desc.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+	desc.name = "Touchscreen";
+	dev = SDL_JoystickAttachVirtualEx( &desc );
+	if ( dev < 0 ) {
+		Com_Printf( "Touch controls: %s\n", SDL_GetError() );
+		return;
+	}
+	touchJoy = SDL_JoystickOpen( dev );
+	Com_Printf( "Touch controls on.\n" );
+}
+
+static touchFinger_t *IN_TouchFinger( SDL_FingerID id, qboolean add ) {
+	int i;
+
+	for ( i = 0; i < TOUCH_FINGERS; i++ ) {
+		if ( touchFinger[i].use != TF_NONE && touchFinger[i].id == id ) {
+			return &touchFinger[i];
+		}
+	}
+	if ( !add ) {
+		return NULL;
+	}
+	for ( i = 0; i < TOUCH_FINGERS; i++ ) {
+		if ( touchFinger[i].use == TF_NONE ) {
+			touchFinger[i].id = id;
+			return &touchFinger[i];
+		}
+	}
+	return NULL;
+}
+
+static void IN_TouchLook( float dx, float dy ) {
+	float s = 1600.0f / ( cls.glconfig.vidWidth > 0 ? cls.glconfig.vidWidth : 1600 ) * in_touchLook->value;
+	int p = IN_TouchPlayer(), ix, iy;
+
+	touchLookRestX += dx * s;
+	touchLookRestY += dy * s;
+	ix = (int)touchLookRestX;
+	iy = (int)touchLookRestY;
+	touchLookRestX -= ix;
+	touchLookRestY -= iy;
+	if ( ix || iy ) {
+		Com_QueueEvent( in_eventTime, SE_MOUSE + ( p < 0 ? 0 : p ), ix, iy, 0, NULL );
+	}
+}
+
+// type: SDL_FINGERDOWN / MOTION / UP; x, y in pixels
+static void IN_TouchFingerEvent( int type, SDL_FingerID id, float x, float y ) {
+	touchFinger_t *f = IN_TouchFinger( id, type == SDL_FINGERDOWN );
+	int i;
+
+
+	if ( !f ) {
+		return;
+	}
+
+	if ( type == SDL_FINGERDOWN ) {
+		float u = IN_TouchUnit();
+
+		f->x = x;
+		f->y = y;
+		f->use = TF_LOOK;
+		for ( i = 0; i < ARRAY_LEN( touchButtons ); i++ ) {
+			float bx, by, br;
+
+			IN_TouchButtonPos( &touchButtons[i], &bx, &by, &br );
+			br *= 1.15f;
+			if ( ( x - bx ) * ( x - bx ) + ( y - by ) * ( y - by ) <= br * br ) {
+				f->use = TF_BUTTON;
+				f->button = i;
+				IN_TouchSetButton( i, qtrue );
+				return;
+			}
+		}
+		if ( x < cls.glconfig.vidWidth * 0.45f && y > 1.4f * u && !touchStickOn ) {
+			f->use = TF_STICK;
+			touchStickOn = qtrue;
+			touchStickX = touchKnobX = x;
+			touchStickY = touchKnobY = y;
+			IN_TouchSetStick();
+		}
+		return;
+	}
+
+	if ( type == SDL_FINGERMOTION ) {
+		float dx = x - f->x, dy = y - f->y;
+
+		f->x = x;
+		f->y = y;
+		if ( f->use == TF_STICK ) {
+			touchKnobX = x;
+			touchKnobY = y;
+			IN_TouchSetStick();
+		} else if ( f->use == TF_LOOK || ( f->use == TF_BUTTON && touchButtons[f->button].id == SDL_CONTROLLER_AXIS_TRIGGERRIGHT
+				&& touchButtons[f->button].kind == TB_AXIS ) ) {
+			IN_TouchLook( dx, dy );
+		}
+		return;
+	}
+
+	// up
+	if ( f->use == TF_STICK ) {
+		touchStickOn = qfalse;
+		IN_TouchSetStick();
+	} else if ( f->use == TF_BUTTON ) {
+		IN_TouchSetButton( f->button, qfalse );
+	}
+	f->use = TF_NONE;
+}
+
+static qboolean IN_TouchOwnsFingers( void ) {
+	int i;
+
+	for ( i = 0; i < TOUCH_FINGERS; i++ ) {
+		if ( touchFinger[i].use != TF_NONE ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static void IN_TouchCheckActive( void ) {
+	qboolean active = IN_TouchActive();
+
+	if ( active != touchWasActive ) {
+		if ( !active ) {
+			IN_TouchReleaseAll();
+		} else {
+			// plugged in when the controls appear, so it has a player before the first touch
+			IN_TouchAttach();
+		}
+		touchWasActive = active;
+	}
+}
+
+/*
+===============
+IN_TouchEvent
+
+Finger events, and the mouse events SDL makes from them; qtrue when the touch controls took it.
+===============
+*/
+static qboolean IN_TouchEvent( const SDL_Event *e ) {
+	static SDL_FingerID menuFinger;
+	static qboolean menuFingerDown;
+	qboolean active, menuTouch;
+
+	IN_TouchCheckActive();
+	active = touchWasActive;
+	// a finger in the menus points and clicks where it touches (the mouse is relative there)
+	menuTouch = in_touch && in_touch->integer;
+
+	switch ( e->type ) {
+	case SDL_FINGERDOWN:
+	case SDL_FINGERMOTION:
+	case SDL_FINGERUP:
+		if ( menuFingerDown && e->tfinger.fingerId == menuFinger ) {
+			if ( !active ) {
+				IN_SetUIMousePosition( 0, e->tfinger.x * cls.glconfig.vidWidth, e->tfinger.y * cls.glconfig.vidHeight );
+			}
+			if ( e->type == SDL_FINGERUP ) {	// always, also when a match started meanwhile
+				Com_QueueEvent( in_eventTime, SE_KEY, K_MOUSE1, qfalse, 0, NULL );
+				menuFingerDown = qfalse;
+			}
+			return qtrue;
+		}
+		if ( !active && IN_TouchFinger( e->tfinger.fingerId, qfalse ) ) {
+			// a finger from before a menu opened: forget it when lifted
+			if ( e->type == SDL_FINGERUP ) {
+				IN_TouchFinger( e->tfinger.fingerId, qfalse )->use = TF_NONE;
+			}
+			return qtrue;
+		}
+		if ( !active ) {
+			if ( !menuTouch ) {
+				return qfalse;
+			}
+			if ( e->type == SDL_FINGERDOWN && !menuFingerDown ) {
+				menuFinger = e->tfinger.fingerId;
+				menuFingerDown = qtrue;
+				IN_SetUIMousePosition( 0, e->tfinger.x * cls.glconfig.vidWidth, e->tfinger.y * cls.glconfig.vidHeight );
+				Com_QueueEvent( in_eventTime, SE_KEY, K_MOUSE1, qtrue, 0, NULL );
+			}
+			return qtrue;
+		}
+		IN_TouchFingerEvent( e->type, e->tfinger.fingerId, e->tfinger.x * cls.glconfig.vidWidth,
+			e->tfinger.y * cls.glconfig.vidHeight );
+		return qtrue;
+	case SDL_MOUSEMOTION:
+		return e->motion.which == SDL_TOUCH_MOUSEID && ( menuTouch || active || IN_TouchOwnsFingers() );
+	case SDL_MOUSEBUTTONDOWN:
+	case SDL_MOUSEBUTTONUP:
+		return e->button.which == SDL_TOUCH_MOUSEID && ( menuTouch || active || IN_TouchOwnsFingers() );
+	default:
+		return qfalse;
+	}
+}
+
+// in_touch_sim <finger> <down|move|up> <x 0..1> <y 0..1>: a finger for tests without a touchscreen
+static void IN_TouchSim_f( void ) {
+	const char *t = Cmd_Argv( 2 );
+	SDL_Event e;
+
+	if ( Cmd_Argc() < 5 ) {
+		Com_Printf( "usage: in_touch_sim <finger> <down|move|up> <x 0..1> <y 0..1>\n" );
+		return;
+	}
+	Com_Memset( &e, 0, sizeof( e ) );
+	e.type = !Q_stricmp( t, "down" ) ? SDL_FINGERDOWN : !Q_stricmp( t, "up" ) ? SDL_FINGERUP : SDL_FINGERMOTION;
+	e.tfinger.fingerId = 1000 + atoi( Cmd_Argv( 1 ) );
+	e.tfinger.x = atof( Cmd_Argv( 3 ) );
+	e.tfinger.y = atof( Cmd_Argv( 4 ) );
+	SDL_PushEvent( &e );
+}
+
+static void IN_TouchInit( void ) {
+#ifdef __ANDROID__
+	in_touch = Cvar_Get( "in_touch", "1", CVAR_ARCHIVE );
+#else
+	in_touch = Cvar_Get( "in_touch", "0", CVAR_ARCHIVE );
+#endif
+	in_touchAlpha = Cvar_Get( "in_touchAlpha", "0.6", CVAR_ARCHIVE );
+	in_touchSize = Cvar_Get( "in_touchSize", "1", CVAR_ARCHIVE );
+	in_touchLook = Cvar_Get( "in_touchLook", "1", CVAR_ARCHIVE );
+	Cmd_AddCommand( "in_touch_sim", IN_TouchSim_f );
+}
+
+// the images; looked up every frame drawn (a hash lookup), the handles change when a map loads
+static void IN_TouchRegister( void ) {
+	int i;
+
+	const char *lang = Cvar_VariableString( "wz_lang" );
+
+	for ( i = 0; i < ARRAY_LEN( touchButtons ); i++ ) {
+		// labelled buttons come in the player's language: gfx/wz/<lang>/touch_*.png
+		touchButtons[i].shader = 0;
+		if ( lang[0] && Q_stricmp( lang, "en" ) ) {
+			touchButtons[i].shader = re.RegisterShaderNoMip( va( "gfx/wz/%s/%s", lang, touchButtons[i].image + 7 ) );
+		}
+		if ( !touchButtons[i].shader ) {
+			touchButtons[i].shader = re.RegisterShaderNoMip( touchButtons[i].image );
+		}
+	}
+	touchRingShader = re.RegisterShaderNoMip( "gfx/wz/touch_ring" );
+	touchKnobShader = re.RegisterShaderNoMip( "gfx/wz/touch_knob" );
+}
+
+// every frame: menus opening or the match ending let go of everything
+static void IN_TouchUpdate( void ) {
+	int i;
+
+	// called after IN_JoyMove: what was pressed has been seen now
+	for ( i = 0; i < ARRAY_LEN( touchButtons ); i++ ) {
+		touchButtons[i].fresh = qfalse;
+		if ( touchButtons[i].release ) {
+			touchButtons[i].release = qfalse;
+			IN_TouchApplyButton( &touchButtons[i] );
+		}
+	}
+
+	IN_TouchCheckActive();
+}
+
+/*
+===============
+IN_TouchDraw
+
+Called by the client after the game view and HUD are drawn.
+===============
+*/
+void IN_TouchDraw( void ) {
+	float a, u, x, y, r;
+	vec4_t c;
+	int i;
+
+	if ( !touchWasActive || !in_touchAlpha ) {
+		return;
+	}
+	IN_TouchRegister();
+	a = Com_Clamp( 0.1f, 1.0f, in_touchAlpha->value );
+	u = IN_TouchUnit();
+
+	for ( i = 0; i < ARRAY_LEN( touchButtons ); i++ ) {
+		IN_TouchButtonPos( &touchButtons[i], &x, &y, &r );
+		c[0] = c[1] = c[2] = 1; c[3] = touchButtons[i].fingers ? 1.0f : a;
+		re.SetColor( c );
+		if ( touchButtons[i].fingers ) {
+			r *= 1.1f;
+		}
+		re.DrawStretchPic( x - r, y - r, 2 * r, 2 * r, 0, 0, 1, 1, touchButtons[i].shader );
+	}
+
+	if ( touchStickOn ) {
+		x = touchStickX;
+		y = touchStickY;
+	} else {
+		IN_TouchStickHome( &x, &y );
+	}
+	r = 1.3f * u;
+	c[0] = c[1] = c[2] = 1; c[3] = touchStickOn ? 1.0f : a;
+	re.SetColor( c );
+	re.DrawStretchPic( x - r, y - r, 2 * r, 2 * r, 0, 0, 1, 1, touchRingShader );
+	if ( touchStickOn ) {
+		x = touchKnobX;
+		y = touchKnobY;
+	}
+	r = 0.55f * u;
+	re.DrawStretchPic( x - r, y - r, 2 * r, 2 * r, 0, 0, 1, 1, touchKnobShader );
+	re.SetColor( NULL );
+}
+#else
+static qboolean IN_TouchEvent( const SDL_Event *e ) { return qfalse; }
+static void IN_TouchInit( void ) { }
+static void IN_TouchUpdate( void ) { }
+void IN_TouchDraw( void ) { }
+#endif
 
 /*
 ===============
@@ -1430,6 +2202,22 @@ void IN_Init( void *windowData )
 	in_mouse = Cvar_Get( "in_mouse", "1", CVAR_ARCHIVE );
 	in_nograb = Cvar_Get( "in_nograb", "0", CVAR_ARCHIVE );
 
+	in_joystickAuto = Cvar_Get( "in_joystickAuto", "1", CVAR_ARCHIVE );
+	// Warpzone: Android reports the accelerometer as a joystick, which would take player 1
+	SDL_SetHint( SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0" );
+#if SDL_VERSION_ATLEAST( 2, 0, 14 )
+	Cmd_AddCommand( "in_vjoy_add", IN_VJoyAdd_f );
+	Cmd_AddCommand( "in_vjoy_button", IN_VJoyButton_f );
+	Cmd_AddCommand( "in_vjoy_axis", IN_VJoyAxis_f );
+	Cmd_AddCommand( "in_vjoy_remove", IN_VJoyRemove_f );
+#endif
+	IN_TouchInit( );
+	Cmd_AddCommand( "in_padseat", IN_PadSeat_f );
+	Cmd_AddCommand( "in_padforget", IN_PadForget_f );
+	Cvar_Get( "in_numControllers", "0", CVAR_ROM );
+	Cvar_Get( "in_padLost", "", CVAR_ROM );
+	Cvar_Get( "in_padPlayers", "0", CVAR_ROM );
+
 	for (i = 0; i < CL_MAX_SPLITVIEW; i++) {
 		in_joystick[i] = Cvar_Get( Com_LocalPlayerCvarName(i, "in_joystick"), "0", CVAR_ARCHIVE|CVAR_LATCH );
 		in_joystickThreshold[i] = Cvar_Get( Com_LocalPlayerCvarName(i, "in_joystickThreshold"), "0.15", CVAR_ARCHIVE );
@@ -1438,7 +2226,10 @@ void IN_Init( void *windowData )
 
 	SDL_EventState( SDL_DROPFILE, SDL_ENABLE );
 
+#ifndef __ANDROID__
+	// on Android this opens the on-screen keyboard over the game
 	SDL_StartTextInput( );
+#endif
 
 	mouseAvailable = ( in_mouse->value != 0 );
 	IN_DeactivateMouse( Cvar_VariableIntegerValue( "r_fullscreen" ) != 0, qtrue );
@@ -1477,4 +2268,36 @@ void IN_Restart( void )
 {
 	IN_ShutdownJoystick( );
 	IN_Init( SDL_window );
+}
+
+/*
+===============
+IN_WzPlayerDevice
+
+Warpzone: the device a local player uses, as Warpzone names it
+("pad:<SDL GUID>#<instance>", or "keyboard" for player 1 without a controller).
+===============
+*/
+void IN_WzPlayerDevice( int localPlayerNum, char *buf, int size ) {
+	char guid[64], other[64];
+	int i, instance = 0;
+
+	buf[0] = '\0';
+	if ( localPlayerNum < 0 || localPlayerNum >= CL_MAX_SPLITVIEW || !stick[localPlayerNum] ) {
+		if ( localPlayerNum == 0 ) {
+			Q_strncpyz( buf, "keyboard", size );
+		}
+		return;
+	}
+	SDL_JoystickGetGUIDString( SDL_JoystickGetGUID( stick[localPlayerNum] ), guid, sizeof( guid ) );
+	for ( i = 0; i < localPlayerNum; i++ ) {
+		if ( !stick[i] ) {
+			continue;
+		}
+		SDL_JoystickGetGUIDString( SDL_JoystickGetGUID( stick[i] ), other, sizeof( other ) );
+		if ( !strcmp( guid, other ) ) {
+			instance++;
+		}
+	}
+	Com_sprintf( buf, size, "pad:%s#%d", guid, instance );
 }

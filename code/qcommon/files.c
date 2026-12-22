@@ -1463,6 +1463,7 @@ long FS_FOpenFileReadDir(const char *filename, searchpath_t *search, fileHandle_
 			   !FS_IsExt(filename, ".dat", len) &&		// for journal files
 			   strncmp(filename, "fonts", 5) != 0 &&
 			   strncmp(filename, "music", 5) != 0 &&
+			   Q_stricmpn(filename, "gfx/wz/", 7) != 0 &&	// Warpzone: our button glyphs and touch controls
 			   !FS_IsDemoExt(filename, len))			// demos
 			{
 				*file = 0;
@@ -4327,6 +4328,40 @@ static void FS_CheckPaks( qboolean quiet );
 
 /*
 ================
+FS_AddWarpzoneMods
+
+Mods from the Warpzone mod repository (the launcher's active set, or the set
+of the online room being joined): pk3 archives outside the game directories,
+put on top of the search path in load order (the last one wins).
+================
+*/
+static void FS_AddWarpzoneMods( void ) {
+	int				i, n = NET_WZ_NumModPaks();
+	const char		*path, *name;
+	pack_t			*pak;
+	searchpath_t	*search;
+	char			base[MAX_OSPATH];
+
+	for ( i = 0; i < n; i++ ) {
+		path = NET_WZ_ModPak( i, &name );
+		Com_sprintf( base, sizeof( base ), "wz-%s", name );
+		if ( !path || !( pak = FS_LoadZipFile( path, base ) ) ) {
+			Com_Printf( S_COLOR_YELLOW "Warpzone mod %s: cannot load %s\n", name, path ? path : "" );
+			continue;
+		}
+		Q_strncpyz( pak->pakPathname, path, sizeof( pak->pakPathname ) );
+		Q_strncpyz( pak->pakGamename, fs_gamedirvar->string, sizeof( pak->pakGamename ) );
+		fs_packFiles += pak->numfiles;
+		search = Z_Malloc( sizeof( searchpath_t ) );
+		search->pack = pak;
+		search->next = fs_searchpaths;
+		fs_searchpaths = search;
+		Com_Printf( "Warpzone mod %s (%i files)\n", name, pak->numfiles );
+	}
+}
+
+/*
+================
 FS_Startup
 ================
 */
@@ -4382,6 +4417,8 @@ static void FS_Startup( qboolean quiet )
 		// put fs_game at the head of list
 		FS_UnstashSearchPath();
 	}
+
+	FS_AddWarpzoneMods();
 
 	//
 	// Add fonts at the end of the search path.

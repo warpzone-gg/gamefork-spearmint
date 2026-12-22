@@ -101,6 +101,12 @@ vmCvar_t bot_interbreedchar;
 vmCvar_t bot_interbreedbots;
 vmCvar_t bot_interbreedcycle;
 vmCvar_t bot_interbreedwrite;
+vmCvar_t bot_interbreedgens;
+vmCvar_t bot_interbreedtime;	// Warpzone: seconds of game time per generation (0: per bot_interbreedcycle matches)
+int bot_interbreedlast;	// Warpzone: headless bot training stops after this many generations
+vmCvar_t bot_trainrange;		// Warpzone: plain item weights may evolve within +- this fraction
+vmCvar_t bot_trained;			// Warpzone: bots use botfiles/trained/ item weights when there are any
+int bot_interbreedgen;
 vmCvar_t bot_reloadcharacters;
 
 
@@ -1043,6 +1049,7 @@ BotWriteInterbreeded
 void BotWriteInterbreeded(char *filename) {
 	float rank, bestrank;
 	int i, bestbot;
+	char name[MAX_NETNAME];
 
 	bestrank = 0;
 	bestbot = -1;
@@ -1062,6 +1069,9 @@ void BotWriteInterbreeded(char *filename) {
 	if (bestbot >= 0) {
 		//write out the new goal fuzzy logic
 		BotSaveGoalFuzzyLogic(botstates[bestbot]->gs, filename);
+		PlayerName(bestbot, name, sizeof(name));
+		BotAI_Print(PRT_MESSAGE, "bot training: generation %d best %s (%d kills, %d deaths)\n", bot_interbreedgen,
+			name, botstates[bestbot]->num_kills, botstates[bestbot]->num_deaths);
 	}
 }
 
@@ -1072,19 +1082,49 @@ BotInterbreedEndMatch
 add link back into ExitLevel?
 ==============
 */
+static void BotInterbreedGeneration(void) {
+	{
+		bot_interbreedgen++;
+		// Warpzone: every generation saves the best bot's weights (bot_interbreedwrite, or
+		// botfiles/trained/<item weight file>) and the training can stop by itself
+		trap_Cvar_Update(&bot_interbreedwrite);
+		BotWriteInterbreeded(bot_interbreedwrite.string);
+		BotInterbreedBots();
+		trap_Cvar_Update(&bot_interbreedgens);
+		if (bot_interbreedgens.integer > 0 && bot_interbreedgen >= bot_interbreedgens.integer) {
+			BotAI_Print(PRT_MESSAGE, "bot training: done after %d generations\n", bot_interbreedgen);
+			trap_Cmd_ExecuteText(EXEC_APPEND, "quit\n");
+		}
+	}
+}
+
 void BotInterbreedEndMatch(void) {
 
 	if (!bot_interbreed) return;
+	// Warpzone: the end of a match restarts the game module, which loses the bots' evolved
+	// weights; time based generations (bot_interbreedtime) keep one endless match instead
+	if (bot_interbreedtime.integer > 0) return;
 	bot_interbreedmatchcount++;
 	if (bot_interbreedmatchcount >= bot_interbreedcycle.integer) {
 		bot_interbreedmatchcount = 0;
-		//
-		trap_Cvar_Update(&bot_interbreedwrite);
-		if (strlen(bot_interbreedwrite.string)) {
-			BotWriteInterbreeded(bot_interbreedwrite.string);
-			trap_Cvar_Set("bot_interbreedwrite", "");
-		}
-		BotInterbreedBots();
+		BotInterbreedGeneration();
+	}
+}
+
+/*
+==============
+BotInterbreedFrame
+
+Warpzone: headless bot training, a generation every bot_interbreedtime seconds of game time.
+==============
+*/
+static void BotInterbreedFrame(void) {
+	if (!bot_interbreed) return;
+	trap_Cvar_Update(&bot_interbreedtime);
+	if (bot_interbreedtime.integer <= 0) return;
+	if (level.time - bot_interbreedlast >= bot_interbreedtime.integer * 1000) {
+		bot_interbreedlast = level.time;
+		BotInterbreedGeneration();
 	}
 }
 
@@ -1099,10 +1139,16 @@ void BotInterbreeding(void) {
 	trap_Cvar_Update(&bot_interbreedchar);
 	if (!strlen(bot_interbreedchar.string)) return;
 	//make sure we are in tournament mode
-	if (gametype != GT_TOURNAMENT) {
-		trap_Cvar_SetValue("g_gametype", GT_TOURNAMENT);
+	// Warpzone: or a free for all, everyone against everyone in one endless match
+	trap_Cvar_Update(&bot_interbreedtime);
+	if (bot_interbreedtime.integer > 0 ? gametype != GT_FFA : gametype != GT_TOURNAMENT) {
+		trap_Cvar_SetValue("g_gametype", bot_interbreedtime.integer > 0 ? GT_FFA : GT_TOURNAMENT);
 		ExitLevel();
 		return;
+	}
+	if (bot_interbreedtime.integer > 0) {
+		trap_Cvar_Set("fraglimit", "0");
+		trap_Cvar_Set("timelimit", "0");
 	}
 	//shutdown all the bots
 	for (i = 0; i < MAX_CLIENTS; i++) {
@@ -1120,6 +1166,10 @@ void BotInterbreeding(void) {
 	//
 	trap_Cvar_Set("bot_interbreedchar", "");
 	bot_interbreed = qtrue;
+	bot_interbreedgen = 0;
+	bot_interbreedlast = level.time;
+	BotAI_Print(PRT_MESSAGE, "bot training: %d x %s, a generation every %d s\n", bot_interbreedbots.integer,
+		bot_interbreedchar.string, bot_interbreedtime.integer);
 }
 
 /*
@@ -1983,6 +2033,7 @@ int BotAIStartFrame(int time) {
 	}
 	//check if bot interbreeding is activated
 	BotInterbreeding();
+	BotInterbreedFrame();
 	//cap the bot think time
 	if (bot_thinktime.integer > 200) {
 		trap_Cvar_SetValue("bot_thinktime", 200);
@@ -2216,6 +2267,10 @@ int BotAISetup( int restart ) {
 	trap_Cvar_Register(&bot_interbreedbots, "bot_interbreedbots", "10", 0);
 	trap_Cvar_Register(&bot_interbreedcycle, "bot_interbreedcycle", "20", 0);
 	trap_Cvar_Register(&bot_interbreedwrite, "bot_interbreedwrite", "", 0);
+	trap_Cvar_Register(&bot_interbreedgens, "bot_interbreedgens", "0", 0);
+	trap_Cvar_Register(&bot_interbreedtime, "bot_interbreedtime", "120", 0);
+	trap_Cvar_Register(&bot_trainrange, "bot_trainrange", "0.5", 0);
+	trap_Cvar_Register(&bot_trained, "bot_trained", "1", CVAR_ARCHIVE);
 
 	level.botReportModificationCount = bot_report.modificationCount;
 

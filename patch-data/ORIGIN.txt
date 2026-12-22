@@ -1,0 +1,1 @@
+Copied from https://github.com/clover-moe/spearmint-patch-data at 3efbbcae0c9210e19a353d1db909868187c3aa2f (baseoa, baseq3, missionpack, missionpackoa, fallback-data, fonts); Warpzone adds default models for local players 5-12.

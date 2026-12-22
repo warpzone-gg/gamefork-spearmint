@@ -40,6 +40,9 @@ MAIN MENU
 #include "ui_local.h"
 
 
+#define ID_WZPLAY				9
+#define ID_WZWARP				19
+#define ID_WZONLINE				18
 #define ID_SINGLEPLAYER			10
 #define ID_MULTIPLAYER			11
 #define ID_SETUP				12
@@ -52,12 +55,15 @@ MAIN MENU
 #define ID_EXIT					17
 
 #define MAIN_BANNER_MODEL				"models/mapobjects/banner/banner5.md3"
-#define MAIN_MENU_VERTICAL_SPACING		34
+#define MAIN_MENU_VERTICAL_SPACING		31
 
 
 typedef struct {
 	menuframework_s	menu;
 
+	menutext_s		wzwarp;
+	menutext_s		wzplay;
+	menutext_s		wzonline;
 	menutext_s		singleplayer;
 	menutext_s		multiplayer;
 	menutext_s		setup;
@@ -99,6 +105,21 @@ static void MainMenu_ExitAction( qboolean result ) {
 
 /*
 =================
+Main_MenuKey
+
+Warpzone: START on any controller opens the join screen with that player in.
+=================
+*/
+static sfxHandle_t Main_MenuKey( int key ) {
+	if ( Key_JoyBase( key ) == K_JOY_START && Key_JoyPlayer( key ) >= 0 ) {
+		UI_WzJoinMenu( Key_JoyPlayer( key ) );
+		return menu_in_sound;
+	}
+	return Menu_DefaultKey( &s_main.menu, key );
+}
+
+/*
+=================
 Main_MenuEvent
 =================
 */
@@ -108,6 +129,18 @@ void Main_MenuEvent (void* ptr, int event) {
 	}
 
 	switch( ((menucommon_s*)ptr)->id ) {
+	case ID_WZWARP:
+		UI_WarpStart();
+		break;
+
+	case ID_WZPLAY:
+		UI_WzJoinMenu( -1 );
+		break;
+
+	case ID_WZONLINE:
+		UI_WzOnlineMenu();
+		break;
+
 	case ID_SINGLEPLAYER:
 		UI_SPLevelMenu();
 		break;
@@ -313,11 +346,48 @@ void UI_MainMenu( void ) {
 	}
 
 	s_main.menu.draw = Main_MenuDraw;
+	s_main.menu.key = Main_MenuKey;
+	s_main.menu.wzStartHint = WZ_T( "q3-hint-play", "play" );
 	s_main.menu.fullscreen = qtrue;
 	s_main.menu.wrapAround = qtrue;
 	s_main.menu.showlogo = qtrue;
 
-	y = 134;
+	// Warpzone: warp mode, straight into a match with last time's settings
+	y = 112;
+	s_main.wzwarp.generic.type				= MTYPE_PTEXT;
+	s_main.wzwarp.generic.flags				= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+	s_main.wzwarp.generic.x					= 320;
+	s_main.wzwarp.generic.y					= y;
+	s_main.wzwarp.generic.id				= ID_WZWARP;
+	s_main.wzwarp.generic.callback			= Main_MenuEvent;
+	s_main.wzwarp.string					= (char *)WZ_T( "q3-main-warp", "WARP" );
+	s_main.wzwarp.color						= text_big_color;
+	s_main.wzwarp.style						= style;
+
+	// Warpzone: local split screen match, controller first
+	y += MAIN_MENU_VERTICAL_SPACING;
+	s_main.wzplay.generic.type				= MTYPE_PTEXT;
+	s_main.wzplay.generic.flags				= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+	s_main.wzplay.generic.x					= 320;
+	s_main.wzplay.generic.y					= y;
+	s_main.wzplay.generic.id				= ID_WZPLAY;
+	s_main.wzplay.generic.callback			= Main_MenuEvent;
+	s_main.wzplay.string					= (char *)WZ_T( "q3-main-play", "PLAY" );
+	s_main.wzplay.color						= text_big_color;
+	s_main.wzplay.style						= style;
+
+	y += MAIN_MENU_VERTICAL_SPACING;
+	s_main.wzonline.generic.type			= MTYPE_PTEXT;
+	s_main.wzonline.generic.flags			= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
+	s_main.wzonline.generic.x				= 320;
+	s_main.wzonline.generic.y				= y;
+	s_main.wzonline.generic.id				= ID_WZONLINE;
+	s_main.wzonline.generic.callback		= Main_MenuEvent;
+	s_main.wzonline.string					= (char *)WZ_T( "q3-main-online", "ONLINE" );
+	s_main.wzonline.color					= text_big_color;
+	s_main.wzonline.style					= style;
+
+	y += MAIN_MENU_VERTICAL_SPACING;
 	s_main.singleplayer.generic.type		= MTYPE_PTEXT;
 	s_main.singleplayer.generic.flags		= QMF_CENTER_JUSTIFY|QMF_PULSEIFFOCUS;
 	s_main.singleplayer.generic.x			= 320;
@@ -412,6 +482,9 @@ void UI_MainMenu( void ) {
 	s_main.exit.color						= text_big_color;
 	s_main.exit.style						= style;
 
+	Menu_AddItem( &s_main.menu,	&s_main.wzwarp );
+	Menu_AddItem( &s_main.menu,	&s_main.wzplay );
+	Menu_AddItem( &s_main.menu,	&s_main.wzonline );
 	Menu_AddItem( &s_main.menu,	&s_main.singleplayer );
 	Menu_AddItem( &s_main.menu,	&s_main.multiplayer );
 	Menu_AddItem( &s_main.menu,	&s_main.setup );
@@ -429,5 +502,9 @@ void UI_MainMenu( void ) {
 
 	uis.menusp = 0;
 	UI_PushMenu ( &s_main.menu );
-		
+
+	// back on the main menu: warp mode is over; a start in warp mode goes straight in
+	trap_Cvar_Set( "ui_warp", "0" );
+	UI_WzPadClear();
+	UI_WarpAutoStart();
 }

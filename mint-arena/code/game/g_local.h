@@ -262,6 +262,8 @@ typedef struct {
 	int			voteCount;			// to prevent people from constantly calling votes
 	int			teamVoteCount;		// to prevent people from constantly calling votes
 	qboolean	teamInfo;			// send team overlay updates?
+	qboolean	wzSpectator;		// watching through Warpzone (userinfo "wzspec", set by the server): never on a team
+	qboolean	wzNewJoin;			// first time in the match: takes a bot's seat once on a team
 } playerPersistant_t;
 
 #define MAX_PLAYER_MARKERS 17
@@ -681,6 +683,8 @@ char *PlayerConnect( int playerNum, qboolean firstTime, qboolean isBot, int conn
 void PlayerUserinfoChanged( int playerNum );
 qboolean PlayerDisconnect( int playerNum, qboolean force );
 void PlayerBegin( int playerNum );
+void G_WzSeatLeft( gentity_t *ent );
+void G_WzSeatBegin( gentity_t *ent );
 void ClientCommand( int connectionNum );
 float PlayerHandicap( gplayer_t *player );
 
@@ -793,6 +797,7 @@ extern	vmCvar_t	g_warmup;
 extern	vmCvar_t	g_doWarmup;
 extern	vmCvar_t	g_allowVote;
 extern	vmCvar_t	g_teamAutoJoin;
+extern	vmCvar_t	g_wzFillIn;
 extern	vmCvar_t	g_teamForceBalance;
 extern	vmCvar_t	g_banIPs;
 extern	vmCvar_t	g_filterBan;

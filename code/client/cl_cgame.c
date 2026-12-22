@@ -1496,6 +1496,10 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_SV_SHUTDOWN:
 		SV_Shutdown( VMA(1) );
 		return 0;
+	case CG_WZ_TEXT:
+		return NET_WZ_Text( VMA(1), VMA(2), args[3] );
+	case CG_WZ_EVENT:
+		return NET_WZ_Event( args[1], VMA(2), VMA(3) );
 	case CG_UPDATESCREEN:
 		// this is used during lengthy level loading, so pump message loop
 //		Com_EventLoop();	// FIXME: if a server restarts here, BAD THINGS HAPPEN!
@@ -2269,8 +2273,20 @@ void CL_InitCGame( void ) {
 	// init for this gamestate
 	// use the lastExecutedServerCommand instead of the serverCommandSequence
 	// otherwise server commands sent just before a gamestate are dropped
-	VM_Call( cgvm, CG_INGAME_INIT, clc.serverMessageSequence, clc.lastExecutedServerCommand, CL_MAX_SPLITVIEW,
-			clc.playerNums[0], clc.playerNums[1], clc.playerNums[2], clc.playerNums[3] );
+	// Warpzone: 12 local players don't fit into vmMain's arguments; pack
+	// four player numbers per int, one byte each (playerNum + 1, 0 = none)
+	{
+		int packed[3] = { 0, 0, 0 };
+		int lp;
+
+		for ( lp = 0; lp < CL_MAX_SPLITVIEW && lp < 12; lp++ ) {
+			int v = ( clc.playerNums[lp] >= 0 && clc.playerNums[lp] < 255 ) ? clc.playerNums[lp] + 1 : 0;
+			packed[lp / 4] |= v << ( 8 * ( lp % 4 ) );
+		}
+
+		VM_Call( cgvm, CG_INGAME_INIT, clc.serverMessageSequence, clc.lastExecutedServerCommand, CL_MAX_SPLITVIEW,
+				packed[0], packed[1], packed[2] );
+	}
 
 	// entityBaselines, parseEntities, and snapshot player states are saved across vid_restart
 	if ( !cl.entityBaselines.pointer && !cl.parseEntities.pointer ) {

@@ -285,12 +285,19 @@ static void GLSL_GetShaderHeader( GLenum shaderType, const GLchar *extra, char *
 
 		if (qglesMajorVersion >= 2)
 		{
-			Q_strcat(dest, size, "precision mediump float;\n");
+			// Warpzone: highp, not mediump. On Mali GPUs (most phones) mediump is a 16-bit float:
+			// texture coordinates, world positions and view directions lose precision and
+			// walls show blocky, swimming textures and lighting. ES 3 fragment shaders always have highp.
+			Q_strcat(dest, size, "precision highp float;\n");
 			Q_strcat(dest, size, "precision mediump sampler2DShadow;\n");
 		}
 
 		if(shaderType == GL_VERTEX_SHADER)
 		{
+			// Warpzone: later passes (multi-stage shaders, dynamic lights, fog) test depth EQUAL
+			// against the first one from other programs; mobile GPUs need this to match exactly
+			if (qglesMajorVersion >= 2)
+				Q_strcat(dest, size, "invariant gl_Position;\n");
 			Q_strcat(dest, size, "#define attribute in\n");
 			Q_strcat(dest, size, "#define varying out\n");
 		}
@@ -316,7 +323,14 @@ static void GLSL_GetShaderHeader( GLenum shaderType, const GLchar *extra, char *
 				Q_strcat(dest, size, extra);
 			}
 
-			Q_strcat(dest, size, "precision mediump float;\n");
+			// Warpzone: highp where the GPU has it (see above)
+			if (shaderType == GL_VERTEX_SHADER)
+			{
+				Q_strcat(dest, size, "precision highp float;\n");
+				Q_strcat(dest, size, "invariant gl_Position;\n");
+			}
+			else
+				Q_strcat(dest, size, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n");
 
 			if (glRefConfig.shadowSamplers)
 			{

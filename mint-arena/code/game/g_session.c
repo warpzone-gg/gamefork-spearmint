@@ -114,7 +114,11 @@ void G_InitSessionData( gplayer_t *player, char *userinfo ) {
 	sess = &player->sess;
 
 	// initial team determination
-	if ( g_gametype.integer >= GT_TEAM ) {
+	if ( atoi( Info_ValueForKey( userinfo, "wzspec" ) ) ) {
+		// watching through Warpzone: a spectator, never in line for a seat
+		sess->sessionTeam = TEAM_SPECTATOR;
+		sess->spectatorState = SPECTATOR_FREE;
+	} else if ( g_gametype.integer >= GT_TEAM ) {
 		// always spawn as spectator in team games
 		sess->sessionTeam = TEAM_SPECTATOR;
 		sess->spectatorState = SPECTATOR_FREE;

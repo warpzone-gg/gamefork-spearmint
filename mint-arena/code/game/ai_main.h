@@ -346,3 +346,6 @@ extern vmCvar_t bot_developer;
 extern vmCvar_t bot_shownodechanges;
 extern vmCvar_t bot_showteamgoals;
 extern vmCvar_t bot_reloadcharacters;
+extern vmCvar_t bot_trainrange;		// Warpzone: headless bot training
+extern vmCvar_t bot_trained;
+extern int bot_interbreed;

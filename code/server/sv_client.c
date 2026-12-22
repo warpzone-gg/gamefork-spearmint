@@ -219,6 +219,11 @@ void SV_AddPlayer( client_t *client, int localPlayerNum, const char *infoString 
 		return;
 	}
 	Info_SetValueForKey( userinfo, "ip", ip );
+	if ( SV_WarpzoneSpectator( client->netchan.remoteAddress ) ) {
+		Info_SetValueForKey( userinfo, "wzspec", "1" );
+	} else {
+		Info_RemoveKey( userinfo, "wzspec" );
+	}
 
 	// find a client slot
 	// if "sv_privateClients" is set > 0, then that number
@@ -530,8 +535,17 @@ gotnewcl:
 	newcl->netchan_end_queue = &newcl->netchan_start_queue;
 
 	// add the players
-	for (i = 0; i < maxLocalPlayers; i++) {
-		SV_AddPlayer( newcl, i, Cmd_Argv( 1 + i ) );
+	// Warpzone: copy the userinfos first; adding a player can run game code
+	// that tokenizes other strings and clobbers Cmd_Argv (seen with 9+ players)
+	{
+		static char infos[MAX_SPLITVIEW][MAX_INFO_STRING];
+
+		for (i = 0; i < maxLocalPlayers; i++) {
+			Q_strncpyz( infos[i], Cmd_Argv( 1 + i ), sizeof( infos[i] ) );
+		}
+		for (i = 0; i < maxLocalPlayers; i++) {
+			SV_AddPlayer( newcl, i, infos[i] );
+		}
 	}
 
 	// check if all players were rejected
@@ -1403,6 +1417,12 @@ void SV_UserinfoChanged( player_t *player ) {
 	else
 		Info_SetValueForKey( player->userinfo, "ip", ip );
 
+	// Warpzone spectators stay spectators, whatever their userinfo says
+	if ( SV_WarpzoneSpectator( cl->netchan.remoteAddress ) ) {
+		Info_SetValueForKey( player->userinfo, "wzspec", "1" );
+	} else {
+		Info_RemoveKey( player->userinfo, "wzspec" );
+	}
 }
 
 
@@ -1449,114 +1469,6 @@ void SV_DropOut_f( client_t *client, int localPlayerNum ) {
 	SV_DropPlayer( player, "dropped out", qfalse );
 }
 
-/*
-==================
-SV_UpdateUserinfo1_f
-==================
-*/
-static void SV_UpdateUserinfo1_f( client_t *client ) {
-	SV_UpdateUserinfo_f( client, 0 );
-}
-
-/*
-==================
-SV_UpdateUserinfo2_f
-==================
-*/
-static void SV_UpdateUserinfo2_f( client_t *client ) {
-	SV_UpdateUserinfo_f( client, 1 );
-}
-
-/*
-==================
-SV_UpdateUserinfo3_f
-==================
-*/
-static void SV_UpdateUserinfo3_f( client_t *client ) {
-	SV_UpdateUserinfo_f( client, 2 );
-}
-
-/*
-==================
-SV_UpdateUserinfo4_f
-==================
-*/
-static void SV_UpdateUserinfo4_f( client_t *client ) {
-	SV_UpdateUserinfo_f( client, 3 );
-}
-
-/*
-==================
-SV_DropOut1_f
-==================
-*/
-void SV_DropOut1_f( client_t *client ) {
-	SV_DropOut_f( client, 0 );
-}
-
-/*
-==================
-SV_DropOut2_f
-==================
-*/
-void SV_DropOut2_f( client_t *client ) {
-	SV_DropOut_f( client, 1 );
-}
-
-/*
-==================
-SV_DropOut3_f
-==================
-*/
-void SV_DropOut3_f( client_t *client ) {
-	SV_DropOut_f( client, 2 );
-}
-
-/*
-==================
-SV_DropOut4_f
-==================
-*/
-void SV_DropOut4_f( client_t *client ) {
-	SV_DropOut_f( client, 3 );
-}
-
-/*
-==================
-SV_DropIn1_f
-==================
-*/
-void SV_DropIn1_f( client_t *client ) {
-	SV_AddPlayer( client, 0, Cmd_Argv(1) );
-}
-
-/*
-==================
-SV_DropIn2_f
-==================
-*/
-void SV_DropIn2_f( client_t *client ) {
-	SV_AddPlayer( client, 1, Cmd_Argv(1) );
-}
-
-/*
-==================
-SV_DropIn3_f
-==================
-*/
-void SV_DropIn3_f( client_t *client ) {
-	SV_AddPlayer( client, 2, Cmd_Argv(1) );
-}
-
-/*
-==================
-SV_DropIn4_f
-==================
-*/
-void SV_DropIn4_f( client_t *client ) {
-	SV_AddPlayer( client, 3, Cmd_Argv(1) );
-}
-
 
 #ifdef USE_VOIP
 static
@@ -1596,18 +1508,6 @@ typedef struct {
 } ucmd_t;
 
 static ucmd_t ucmds[] = {
-	{"userinfo1", SV_UpdateUserinfo1_f},
-	{"userinfo2", SV_UpdateUserinfo2_f},
-	{"userinfo3", SV_UpdateUserinfo3_f},
-	{"userinfo4", SV_UpdateUserinfo4_f},
-	{"dropout1", SV_DropOut1_f},
-	{"dropout2", SV_DropOut2_f},
-	{"dropout3", SV_DropOut3_f},
-	{"dropout4", SV_DropOut4_f},
-	{"dropin1", SV_DropIn1_f},
-	{"dropin2", SV_DropIn2_f},
-	{"dropin3", SV_DropIn3_f},
-	{"dropin4", SV_DropIn4_f},
 	{"disconnect", SV_Disconnect_f},
 	{"download", SV_BeginDownload_f},
 	{"nextdl", SV_NextDownload_f},
@@ -1633,6 +1533,31 @@ void SV_ExecuteClientCommand( client_t *cl, const char *s, qboolean clientOK ) {
 	qboolean bProcessed = qfalse;
 	
 	Cmd_TokenizeString( s );
+
+	// Warpzone: userinfo1..12, dropout1..12, dropin1..12
+	{
+		static const char *prefixes[3] = { "userinfo", "dropout", "dropin" };
+		const char *c = Cmd_Argv(0);
+		int k;
+
+		for ( k = 0; k < 3; k++ ) {
+			int len = strlen( prefixes[k] );
+			if ( !strncmp( c, prefixes[k], len ) && c[len] >= '1' && c[len] <= '9'
+				&& ( !c[len+1] || ( c[len+1] >= '0' && c[len+1] <= '9' && !c[len+2] ) ) ) {
+				int n = atoi( c + len );
+				if ( n >= 1 && n <= MAX_SPLITVIEW ) {
+					if ( k == 0 ) {
+						SV_UpdateUserinfo_f( cl, n - 1 );
+					} else if ( k == 1 ) {
+						SV_DropOut_f( cl, n - 1 );
+					} else {
+						SV_AddPlayer( cl, n - 1, Cmd_Argv(1) );
+					}
+					return;
+				}
+			}
+		}
+	}
 
 	// see if it is a server level command
 	for (u=ucmds ; u->name ; u++) {
@@ -1756,7 +1681,7 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		cl->deltaMessage = -1;
 	}
 
-	localPlayerBits = MSG_ReadByte( msg );
+	localPlayerBits = MSG_ReadShort( msg ); // Warpzone: 12 local players
 	cmdCount = MSG_ReadByte( msg );
 
 	if ( localPlayerBits == 0 ) {

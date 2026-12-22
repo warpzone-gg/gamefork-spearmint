@@ -717,8 +717,9 @@ static int Sys_Exec( void )
 		// Child
 		execvp( execArgv[ 0 ], execArgv );
 
-		// Failed to execute
-		exit( -1 );
+		// Failed to execute. Warpzone: _exit, not exit: the parent's atexit handlers must not run
+		// in the child (on Android they touch binder and abort, which wrote a false crash note)
+		_exit( 127 );
 
 		return -1;
 	}
@@ -827,6 +828,12 @@ dialogResult_t Sys_Dialog( dialogType_t type, const char *message, const char *t
 	dialogCommandBuilder_t  commands[ NUM_DIALOG_PROGRAMS ] = { NULL };
 	dialogCommandType_t     preferredCommandType = NONE;
 	int                     i;
+
+#ifdef __ANDROID__
+	// Warpzone: no dialog programs in an app, and an app must not fork; log it and go on
+	Com_Printf( "%s: %s\n", title, message );
+	return type == DT_YES_NO ? DR_NO : DR_OK;
+#endif
 
 	commands[ ZENITY ] = &Sys_ZenityCommand;
 	commands[ KDIALOG ] = &Sys_KdialogCommand;

@@ -54,7 +54,7 @@ void R_DrawElements( int numIndexes, int firstIndex )
 	}
 	else
 	{
-		qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(firstIndex * sizeof(glIndex_t)));
+		qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(((glState.currentVao == tess.vao ? tess.streamIndexBase : 0) + firstIndex) * sizeof(glIndex_t)));
 	}
 }
 

@@ -1,0 +1,222 @@
+# Warpzone descriptor of Warpzone Arena (Spearmint + mint-arena), hosted releases on warpzone.gg.
+# The release workflow (.github/workflows/release.yml) sends it with every release (wz publish).
+id = "quake-iii-arena"
+name = "Warpzone Arena"
+plays = "Quake III Arena or the free OpenArena"
+steamgriddb = 2255   # Quake III Arena (steamgriddb.com/game/2255)
+tagline = "The arena shooter with split screen for up to 12 players on controllers"
+description = """
+Quake III Arena on a new engine (Spearmint, id Tech 3), with split screen for up to twelve players: every connected controller is a player, and pressing START during a match drops a new player in.
+
+If you own Quake III Arena (Steam or GOG), its game data is used. Otherwise the free OpenArena game data is downloaded once on the first start (about 400 MB).
+
+Not affiliated with id Software, ZeniMax or Bethesda."""
+accent = "#b3261e"
+motif = "arena"
+tier = 2
+local_players = 12
+status = "preview"
+requires = "Nothing: your own Quake III Arena is used when it is installed, the free OpenArena data otherwise"
+
+[install]
+hosted = true
+prerelease = true
+unpack = "extract"
+assets = { linux = "quake-iii-arena-*-linux-x86_64.tar.gz", deck = "quake-iii-arena-*-linux-x86_64.tar.gz", windows = "quake-iii-arena-*-windows-x86_64.zip", macos = "quake-iii-arena-*-macos-universal.tar.gz", android = "quake-iii-arena-*-android.apk", portmaster = "quake-iii-arena-*-portmaster.zip" }
+
+[launch]
+exec = { linux = "quake-iii-arena/quake-iii-arena", deck = "quake-iii-arena/quake-iii-arena", windows = "quake-iii-arena/quake-iii-arena.exe", macos = "Warpzone Arena.app/Contents/MacOS/quake-iii-arena", android = "gg.warpzone.q3a" }
+args = []
+join = ["--warpzone-join", "{room}"]
+host = ["--warpzone-host"]
+
+[rooms]
+max_players = 16
+presets = [{ id = "ffa", label = "free-for-all" }]
+display = [{ key = "map", label = "Map" }, { key = "data", label = "Game data" }]
+
+# Ranked play (ONLINE -> RANKED DUEL / RANKED FFA) and the frags leaderboard (STANDINGS).
+[[ladder]]
+id = "duel"
+title = "Duel"
+teams = 2
+team_size = 1
+
+[[ladder]]
+id = "ffa"
+title = "Free-for-all (3 players)"
+teams = 3
+team_size = 1
+
+[[leaderboards]]
+id = "frags"
+title = "Most frags in one online match"
+kind = "score"
+seasonal = true
+
+# Mods are pk3 archives (a zip of maps/, models/, textures/, sound/ ...), loaded on top of the game data.
+[mods]
+categories = [
+  { id = "map", label = "Maps", description = "New arenas (maps/*.bsp with their textures and an .arena file)" },
+  { id = "model", label = "Player models", description = "New characters and skins for the player setup" },
+  { id = "assets", label = "Textures, sounds and HUD", description = "Replacements for the look and sound of the game" },
+]
+max_size_mb = 50
+contains_code = false
+install = "archive"
+
+# Optional: the game reads WARPZONE_DATA_Q3 (the folder holding baseq3/pak0.pk3).
+[[data]]
+id = "q3"
+label = "Quake III Arena game data (baseq3/pak0.pk3)"
+description = "Your own Quake III Arena (Steam installs it in steamapps/common/Quake 3 Arena). Without it the free OpenArena data is used."
+files = ["baseq3/pak0.pk3"]
+steam = ["Quake 3 Arena"]
+gog = ["Quake III Arena"]
+optional = true
+# Files Send to my other devices / copy_to copy (descriptor key from Warpzone 0.3.28). wz publish
+# refuses the key until the server runs 0.3.28 (curl $WARPZONE_SERVER/api/v1/info; 0.3.13 on 2026-11-08):
+# uncomment it with the first release after that.
+# copy = ["baseq3/*.pk3", "missionpack/*.pk3"]
+buy = [{ label = "Steam", url = "https://store.steampowered.com/app/2200/" }]
+
+# Achievements (0.13.0): earned per seat on the seat's account, offline too; our own names and icons
+# (scripts/make-achievement-icons.py -> achievements/<id>.png, uploaded by wz publish).
+[[achievements]]
+id = "first-blood"
+points = 10
+scope = "player"
+icon = "achievements/first-blood.png"
+name = { en = "First Frag", de = "Erster Frag", fr = "Premier frag", es = "Primera baja", "zh-Hans" = "首杀", ru = "Первый фраг" }
+description = { en = "Frag another player", de = "Erziele einen Frag gegen einen anderen Spieler", fr = "Éliminez un autre joueur", es = "Elimina a otro jugador", "zh-Hans" = "击杀另一名玩家", ru = "Убейте другого игрока" }
+
+[[achievements]]
+id = "humiliation"
+points = 15
+scope = "player"
+icon = "achievements/humiliation.png"
+name = { en = "Humiliation", de = "Demütigung", fr = "Humiliation", es = "Humillación", "zh-Hans" = "羞辱", ru = "Унижение" }
+description = { en = "Frag someone with the gauntlet", de = "Fragge jemanden mit dem Handschuh", fr = "Éliminez quelqu'un au gantelet", es = "Elimina a alguien con el guantelete", "zh-Hans" = "用拳套击杀一名玩家", ru = "Убейте кого-нибудь перчаткой" }
+
+[[achievements]]
+id = "impressive"
+points = 15
+scope = "player"
+icon = "achievements/impressive.png"
+name = { en = "Impressive", de = "Beeindruckend", fr = "Impressionnant", es = "Impresionante", "zh-Hans" = "令人印象深刻", ru = "Впечатляюще" }
+description = { en = "Hit twice in a row with the railgun", de = "Triff zweimal hintereinander mit der Railgun", fr = "Touchez deux fois de suite au railgun", es = "Acierta dos veces seguidas con el railgun", "zh-Hans" = "用磁轨炮连续命中两次", ru = "Попадите дважды подряд из рейлгана" }
+
+[[achievements]]
+id = "excellent"
+points = 15
+scope = "player"
+icon = "achievements/excellent.png"
+name = { en = "Excellent", de = "Exzellent", fr = "Excellent", es = "Excelente", "zh-Hans" = "精彩", ru = "Превосходно" }
+description = { en = "Frag twice within two seconds", de = "Zwei Frags innerhalb von zwei Sekunden", fr = "Deux éliminations en deux secondes", es = "Dos bajas en dos segundos", "zh-Hans" = "两秒内击杀两次", ru = "Два фрага за две секунды" }
+
+[[achievements]]
+id = "telefrag"
+points = 20
+scope = "player"
+icon = "achievements/telefrag.png"
+name = { en = "Wrong Place, Wrong Time", de = "Falscher Ort, falsche Zeit", fr = "Mauvais endroit, mauvais moment", es = "Lugar equivocado, momento equivocado", "zh-Hans" = "来错了地方", ru = "Не в то время, не в том месте" }
+description = { en = "Telefrag someone", de = "Telefragge jemanden", fr = "Téléfraguez quelqu'un", es = "Telefraguea a alguien", "zh-Hans" = "传送击杀一名玩家", ru = "Телефрагните кого-нибудь" }
+
+[[achievements]]
+id = "rampage"
+points = 25
+scope = "player"
+icon = "achievements/rampage.png"
+name = { en = "Rampage", de = "Amoklauf", fr = "Carnage", es = "Masacre", "zh-Hans" = "大杀特杀", ru = "Буйство" }
+description = { en = "Frag five in a row without dying", de = "Fünf Frags in Folge, ohne zu sterben", fr = "Cinq éliminations d'affilée sans mourir", es = "Cinco bajas seguidas sin morir", "zh-Hans" = "不死连杀五人", ru = "Пять фрагов подряд без смерти" }
+
+[[achievements]]
+id = "champion"
+points = 25
+scope = "player"
+icon = "achievements/champion.png"
+name = { en = "Champion", de = "Champion", fr = "Champion", es = "Campeón", "zh-Hans" = "冠军", ru = "Чемпион" }
+description = { en = "Win a match", de = "Gewinne ein Match", fr = "Gagnez un match", es = "Gana una partida", "zh-Hans" = "赢得一场比赛", ru = "Выиграйте матч" }
+
+[[achievements]]
+id = "flawless"
+points = 50
+scope = "player"
+icon = "achievements/flawless.png"
+name = { en = "Flawless", de = "Makellos", fr = "Sans faute", es = "Impecable", "zh-Hans" = "完美无瑕", ru = "Безупречно" }
+description = { en = "Win a match without being fragged", de = "Gewinne ein Match, ohne gefraggt zu werden", fr = "Gagnez un match sans être éliminé", es = "Gana una partida sin que te eliminen", "zh-Hans" = "赢得一场比赛且未被击杀", ru = "Выиграйте матч, ни разу не погибнув" }
+
+[[achievements]]
+id = "flag-runner"
+points = 20
+scope = "player"
+icon = "achievements/flag-runner.png"
+name = { en = "Flag Runner", de = "Flaggenläufer", fr = "Porte-drapeau", es = "Corredor de bandera", "zh-Hans" = "夺旗手", ru = "Знаменосец" }
+description = { en = "Capture the enemy flag", de = "Erobere die gegnerische Flagge", fr = "Capturez le drapeau ennemi", es = "Captura la bandera enemiga", "zh-Hans" = "夺取敌方旗帜", ru = "Захватите вражеский флаг" }
+
+[[achievements]]
+id = "nightmare"
+points = 30
+scope = "player"
+icon = "achievements/nightmare.png"
+name = { en = "Nightmare Slayer", de = "Albtraumbezwinger", fr = "Tueur de cauchemars", es = "Cazapesadillas", "zh-Hans" = "噩梦终结者", ru = "Убийца кошмаров" }
+description = { en = "Frag a bot on Nightmare! skill", de = "Fragge einen Bot auf der Stufe Nightmare!", fr = "Éliminez un bot en difficulté Nightmare!", es = "Elimina a un bot en dificultad Nightmare!", "zh-Hans" = "击杀一个 Nightmare! 难度的机器人", ru = "Убейте бота на сложности Nightmare!" }
+
+[[achievements]]
+id = "full-couch"
+points = 20
+scope = "game"
+icon = "achievements/full-couch.png"
+name = { en = "Full Couch", de = "Volles Sofa", fr = "Canapé complet", es = "Sofá lleno", "zh-Hans" = "沙发满座", ru = "Полный диван" }
+description = { en = "Finish a match with four or more players on one screen", de = "Beende ein Match mit vier oder mehr Spielern an einem Bildschirm", fr = "Terminez un match à quatre joueurs ou plus sur un écran", es = "Termina una partida con cuatro o más jugadores en una pantalla", "zh-Hans" = "在同一屏幕上与四名或更多玩家完成一场比赛", ru = "Завершите матч вчетвером или больше на одном экране" }
+
+[[achievements]]
+id = "twelve"
+points = 50
+hidden = true
+scope = "game"
+icon = "achievements/twelve.png"
+name = { en = "Twelve on One Screen", de = "Zwölf auf einem Bildschirm", fr = "Douze sur un écran", es = "Doce en una pantalla", "zh-Hans" = "一屏十二人", ru = "Двенадцать на одном экране" }
+description = { en = "Finish a match with twelve players on one screen", de = "Beende ein Match mit zwölf Spielern an einem Bildschirm", fr = "Terminez un match à douze joueurs sur un écran", es = "Termina una partida con doce jugadores en una pantalla", "zh-Hans" = "在同一屏幕上与十二名玩家完成一场比赛", ru = "Завершите матч вдвенадцатером на одном экране" }
+
+[[achievements]]
+id = "out-there"
+points = 15
+scope = "player"
+icon = "achievements/out-there.png"
+name = { en = "Out There", de = "Hinaus in die Welt", fr = "Dans le grand bain", es = "Ahí fuera", "zh-Hans" = "走向世界", ru = "В большом мире" }
+description = { en = "Finish an online match", de = "Beende ein Online-Match", fr = "Terminez un match en ligne", es = "Termina una partida en línea", "zh-Hans" = "完成一场在线比赛", ru = "Завершите онлайн-матч" }
+
+[features]
+singleplayer = true
+bots = true
+local_players = 12
+local_modes = ["split"]
+online_players = 16
+online_native = true
+offline = true
+input = ["keyboard", "mouse", "controller", "touch"]
+glyphs = true
+accounts_per_seat = true
+sync = ["settings"]
+warp = true
+# Online switching is not built yet (the warp menu refuses it in a room). wz publish refuses the key
+# until the server runs 0.3.27 (0.3.13 on 2026-11-08): uncomment it with the first release after that.
+# warp_online = false
+resilient = true
+ladder = true
+leaderboards = true
+achievements = true
+friends = true
+spectators = true
+replays = true
+mods = true
+archon = "n/a"
+view_toggle = "n/a"
+bot_training = false
+replay_resume = "n/a"
+common_settings = true
+platforms_equal = true
+coop_campaign = "n/a"
+translations = ["en", "de", "fr", "es", "zh-Hans", "ru"]
+unsupported_reason = { bot_training = "The bots are id's scripted bots: their item choices are trained, but there is no rated self-play." }

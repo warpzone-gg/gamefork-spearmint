@@ -1632,13 +1632,24 @@ Com_LocalPlayerForCvarName
 */
 int Com_LocalPlayerForCvarName(const char *in_cvarName) {
 	const char *p = in_cvarName;
-	
+	int n;
+
 	if (p && (*p == '-' || *p == '+')) {
 		p++;
 	}
 
-	if (p && *p && *p >= '2' && *p < '2'+MAX_SPLITVIEW-1) {
-		return *p-'1';
+	// Warpzone: up to two digits ("2name" .. "12name"); "1x" is player 1's own name
+	if (!p || *p < '1' || *p > '9') {
+		return 0;
+	}
+
+	n = *p - '0';
+	if (p[1] >= '0' && p[1] <= '9' && n * 10 + (p[1] - '0') <= MAX_SPLITVIEW) {
+		n = n * 10 + (p[1] - '0');
+	}
+
+	if (n >= 2 && n <= MAX_SPLITVIEW) {
+		return n - 1;
 	}
 
 	return 0;
@@ -1651,17 +1662,19 @@ Com_LocalPlayerBaseCvarName
 */
 const char *Com_LocalPlayerBaseCvarName(const char *in_cvarName) {
 	static char baseName[MAX_CVAR_VALUE_STRING];
-	int localPlayerNum;
+	int localPlayerNum, digits;
 
 	localPlayerNum = Com_LocalPlayerForCvarName( in_cvarName );
+
+	digits = ( localPlayerNum + 1 >= 10 ) ? 2 : 1;
 
 	if ( localPlayerNum == 0 ) {
 		Q_strncpyz( baseName, in_cvarName, sizeof ( baseName ) );
 	} else if ( in_cvarName[0] == '+' || in_cvarName[0] == '-' ) {
 		baseName[0] = in_cvarName[0];
-		Q_strncpyz( baseName + 1, in_cvarName + 2, sizeof ( baseName ) - 1 );
+		Q_strncpyz( baseName + 1, in_cvarName + 1 + digits, sizeof ( baseName ) - 1 );
 	} else {
-		Q_strncpyz( baseName, in_cvarName + 1, sizeof ( baseName ) );
+		Q_strncpyz( baseName, in_cvarName + digits, sizeof ( baseName ) );
 	}
 
 	return baseName;

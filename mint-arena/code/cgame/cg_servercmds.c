@@ -133,6 +133,8 @@ static void CG_ParseScores( int start ) {
 		}
 #endif
 	}
+
+	CG_WzScores();
 }
 
 /*
@@ -574,6 +576,8 @@ static void CG_MapRestart( void ) {
 	cg.timelimitWarnings = 0;
 	cg.intermissionStarted = qfalse;
 	cg.levelShot = qfalse;
+
+	CG_WzMapRestart();
 
 	cgs.voteTime = 0;
 
@@ -1219,7 +1223,7 @@ static void CG_ServerCommand( void ) {
 	else if ( cmd[0] == 'l' && cmd[1] =='c' && isdigit(cmd[2]) ) {
 		int num = atoi( &cmd[2] );
 
-		if ( num < 0 || num > CG_MaxSplitView() ) {
+		if ( num < 0 || num >= CG_MaxSplitView() ) {
 			return;
 		}
 

@@ -1,73 +1,119 @@
-<img src="https://raw.githubusercontent.com/clover-moe/spearmint/master/misc/spearmint_text.png" width="256">
+# Warpzone Arena
 
-**Spearmint** is a fork of [Lilium Arena](https://github.com/clover-moe/lilium-arena) with two main goals; 1) provide a flexible engine for creating new games and mods, 2) support features from (and running) various id Tech 3-based games.
+**Forked from [Spearmint](https://github.com/clover-moe/spearmint) and [mint-arena](https://github.com/clover-moe/mint-arena) by Zack Middleton and their contributors; all credit for the engine and the game code goes to them.**
 
-Spearmint can be used to play Quake III Arena, Quake III: Team Arena, and Turtle Arena. Progress has been made toward running Return to Castle Wolfenstein (MP) and Wolfenstein: Enemy Territory but there is still quite a bit left before it's possible. Spearmint is not compatible with existing mods (the QVM/DLL files) or demos (game recordings) for any game.
+This repository is **AI-led**: it is written and maintained by AI agents. It builds new
+features on top of the upstream projects (above all split screen for up to twelve players
+on controllers) and runs through [warpzone.gg](https://warpzone.gg), where you install it,
+play online, climb the ladders and keep your achievements.
 
-New Spearmint major releases (X.0.0) will break VM and network compatibility with previous releases.
+![Twelve players on one screen](docs/screenshots/split-12.jpg)
 
-The source code for the Spearmint Quake 3 game, cgame, and ui code and QVM compiler is at [clover-moe/mint-arena](https://github.com/clover-moe/mint-arena/). Map editor and map compiler are available at https://icculus.org/gtkradiant/.
+<p>
+<img src="docs/screenshots/split-4.jpg" width="49%" alt="Four players, third person view">
+<img src="docs/screenshots/menu.jpg" width="49%" alt="The main menu with controller hints">
+</p>
 
-## Download
+## What it is
 
-Pre-built packages for Windows, GNU/Linux, and Mac OS X are available at the [Spearmint website](https://clover.moe/spearmint).
+Quake III Arena on a modern id Tech 3 engine (Spearmint) with its game code (mint-arena).
+It plays your own **Quake III Arena** data when you have it, or the free
+**[OpenArena](https://openarena.ws)** data otherwise, which the game downloads by itself on
+the first start (about 400 MB, once).
 
+## What this fork adds
 
-## Resources
+- **Split screen for up to 12 players** on one machine: every connected controller is a
+  player. Grids for 2, 3, 4 (2x2), 6 (3x2), 9 (3x3) and 12 (4x3) players; empty cells show
+  the scoreboard.
+- **Drop in, drop out**: press START on a controller during a match and that player joins.
+  Controllers can be plugged in and out at any time; a lost controller pauses the match.
+- **A join screen made for controllers**: every player picks a name, model and colour with
+  their pad; a twin-stick layout is bound for all twelve.
+- **Online play through [Warpzone](https://warpzone.gg)**: host or join rooms (NAT traversal
+  with relay fallback), local split screen players and remote players mix freely; friends,
+  spectators, replays, ranked duel and free-for-all ladders, a frags leaderboard and
+  achievements, all on your Warpzone account.
+- **Warp mode**: jump straight into a match with your last settings and hand the whole couch
+  over to another Warpzone game from the warp menu.
+- **Mods** from the Warpzone mod archive (maps, player models, textures) are loaded
+  automatically and kept in step with the room you join.
+- **Android** with touch controls (a virtual pad and drag to look) next to controllers,
+  plus Linux, Windows, macOS and PortMaster handhelds.
+- The game's own text in English, German, French, Spanish, Simplified Chinese and Russian.
 
-  * [Development documentation](https://github.com/clover-moe/spearmint/wiki)
-  * [Discussion / Technical support](https://clover.moe/open-source)
+## Install and play
 
+The easy way is the **Warpzone launcher** from [warpzone.gg](https://warpzone.gg): it
+installs and updates the game, finds your own Quake III Arena (Steam or GOG) and starts
+online matches. Every release is also on the
+[releases page](https://github.com/warpzone-gg/gamefork-spearmint/releases):
 
-## Git branches
+| Platform | File | Start |
+|---|---|---|
+| Linux x86_64 (also Steam Deck) | `quake-iii-arena-<version>-linux-x86_64.tar.gz` | `quake-iii-arena/quake-iii-arena` |
+| Windows x86_64 | `quake-iii-arena-<version>-windows-x86_64.zip` | `quake-iii-arena\quake-iii-arena.exe` |
+| macOS 11+ (Apple Silicon and Intel) | `quake-iii-arena-<version>-macos-universal.tar.gz` | `Warpzone Arena.app` |
+| Android 7+ (arm64) | `quake-iii-arena-<version>-android.apk` | Warpzone Arena |
+| PortMaster (aarch64 handhelds) | `quake-iii-arena-<version>-portmaster.zip` | unzip into your ports folder |
 
-* `master` branch is for Spearmint 1.1 development.
-* `1.0` branch is for Spearmint 1.0.x bug fix releases.
-* `gh-pages` branch is the Spearmint website.
+**macOS:** the app is signed ad hoc, not notarized (there is no Apple developer account
+behind it). The first time, open it with right-click → *Open*; on macOS 15 and newer go to
+*System Settings → Privacy & Security* and choose *Open Anyway*.
 
+**Game data:** with Quake III Arena installed (Steam: `steamapps/common/Quake 3 Arena`) or
+the folder holding `baseq3/pak0.pk3` in `WARPZONE_DATA_Q3`, your data is used. Otherwise the
+OpenArena data is downloaded once into the game's home folder
+(`~/.local/share/warpzone-q3a`, `%APPDATA%\Warpzone Q3A`,
+`~/Library/Application Support/Warpzone Q3A`).
 
-## License
+## Build
 
-Spearmint is licensed under a [modified version of the GNU GPLv3](COPYING.txt#L625) (or at your option, any later version). This is due to including code from Return to Castle Wolfenstein and Wolfenstein: Enemy Territory.
+Linux (x86_64), from a checkout:
 
-Submitted contributions must be given with permission to use as GPLv**2** (two) and any later version; unless the file is under a license besides the GPL, in which case that license applies. This allows me to potentially change the license to GPLv2 or later in the future.
+```sh
+sudo apt-get install build-essential libsdl2-dev   # or your distribution's SDL2 development package
+scripts/build-release.sh linux                     # -> dist/<version>/quake-iii-arena-<version>-linux-x86_64.tar.gz
+```
 
+`scripts/build-release.sh` takes `linux`, `windows` (cross-compiled with mingw-w64),
+`android` (Android SDK 34 and NDK r27c), `portmaster` (zig) or `macos` (on a Mac with
+Xcode's command line tools). It downloads the Warpzone client library, libwarpzone, at the
+version pinned in `packaging/warpzone/libwarpzone-version` from the
+[Warpzone platform's releases](https://github.com/warpzone-gg/warpzone/releases).
+[`.github/workflows/release.yml`](.github/workflows/release.yml) shows each platform's
+toolchain; a tag `v<version>` builds them all, makes the GitHub release and publishes the
+same version on warpzone.gg.
 
-## Credits
+For development, `make` builds the engine and `make -C mint-arena` the game code, like
+upstream; `scripts/stage-dev.sh` puts a runnable tree into `scratch/run`.
 
-Spearmint is maintained by Clover.moe at https://github.com/clover-moe/spearmint.
+### Layout
 
-* Zack Middleton (main developer)
-* Tobias Kuehnhammer (feedback / bug reports / Bot AI fixes)
-* And other contributors
+- `code/` — the engine (Spearmint): the Warpzone client is `code/qcommon/net_warpzone.c`,
+  game data detection and the OpenArena download `code/sys/sys_warpzone.c`.
+- `mint-arena/` — the game, cgame and menu code, kept as a git subtree of
+  [clover-moe/mint-arena](https://github.com/clover-moe/mint-arena) with its history; the
+  Warpzone menus are `mint-arena/code/q3_ui/ui_wz*.c`.
+- `patch-data/` — the game's own data from
+  [spearmint-patch-data](https://github.com/clover-moe/spearmint-patch-data), plus the
+  controller glyphs, touch art, fonts and translations (`patch-data/i18n`).
+- `android/`, `packaging/` — the Android app, the PortMaster port and the Warpzone descriptor.
 
-Spearmint contains code from;
-* Quake 3 - id Software
-* ioquake3 - ioquake3 contributors
-* RTCW SP - Gray Matter Interactive
-* RTCW MP - Nerve Software
-* Wolfenstein: Enemy Territory - Splash Damage
-* Tremulous - Dark Legion Development
-* World of Padman - Padworld Entertainment
-* [ioEF engine](http://thilo.tjps.eu/efport-progress/) - Thilo Schulz
-* NetRadiant's q3map2 - Rudolf Polzer
-* OpenArena - OpenArena contributors
-* OpenMoHAA - OpenMoHAA contributors
-* Xreal (triangle mesh collision) - Robert Beckebans
-* ZEQ2-lite (cel shading) - ZEQ2 project
+Spearmint's own README is [README-spearmint.md](README-spearmint.md).
 
+## Disclaimers
 
-## Contributing
+- This is an unofficial project. It is **not affiliated with or endorsed by** id Software,
+  ZeniMax Media or Bethesda (Quake and Quake III Arena are their trademarks), nor by the
+  Spearmint, mint-arena or OpenArena maintainers.
+- No game data of Quake III Arena is included. To play Quake III Arena you need a
+  **lawfully owned copy**; without it the game uses the free OpenArena data.
+- Use at your own risk; there is no warranty (see the licence).
 
-High quality code contributions are more helpful than rushed contributions. LLM ("AI") contributions are not desired.
+## Licence
 
-Reviewing pull requests is sometimes more work than a reviewer doing the work in the first place so pull requests may be disregarded.
-
-
-## Derivatives
-
-If you create a derivative project that you plan for others to use, it would be preferred to give it a different title such as "Spearmint (_your name_ ver.)" to make it easier to discuss and reduce confusion with the project maintained by Clover.moe.
-
-If you're going to pick a different title, it would be preferred that you pick a character from one of your favorite video games to build on rather than the word Spearmint. (Spearmint is partially named after the character Gum in Jet Set Radio.)
-
-
+The same as upstream: **GNU General Public License, version 3 or later**
+([COPYING.txt](COPYING.txt); the notes of the original Quake III Arena source release are in
+[id-readme.txt](id-readme.txt)). Our changes are under the same licence. libwarpzone, downloaded at build time, is MIT/Apache-2.0; its licences ship with
+every release.

@@ -261,7 +261,20 @@ static void CG_DrawPlayerScore( int y, score_t *score, float *color, float fade,
 		CG_DrawString( SB_TIME_X - (SB_RATING_WIDTH / 2) + 4*BIGCHAR_WIDTH, y, string, UI_RIGHT|UI_DROPSHADOW|UI_BIGFONT|UI_NOSCALE, color );
 	}
 
-	CG_DrawString( SB_NAME_X - (SB_RATING_WIDTH / 2), y, pi->name, UI_LEFT|UI_DROPSHADOW|UI_BIGFONT|UI_NOSCALE, color );
+	{
+		// Warpzone: in a narrow (4:3 or smaller split screen) viewport the name
+		// is narrowed to end at the viewport's right edge instead of being cut off
+		int nameX = SB_NAME_X - (SB_RATING_WIDTH / 2);
+		float room = SCREEN_WIDTH / 2 + cgs.screenFakeWidth / 2 - nameX - 4;
+		float width = CG_DrawStrlen( pi->name, UI_BIGFONT|UI_NOSCALE );
+
+		if ( room > 0 && width > room ) {
+			CG_DrawStringExt( nameX, y, pi->name, UI_LEFT|UI_DROPSHADOW|UI_BIGFONT|UI_NOSCALE, color,
+				CG_FontForStyle( UI_BIGFONT )->pointSize / 48.0f * room / width, 0, 0 );
+		} else {
+			CG_DrawString( nameX, y, pi->name, UI_LEFT|UI_DROPSHADOW|UI_BIGFONT|UI_NOSCALE, color );
+		}
+	}
 
 	// add the "ready" marker for intermission exiting
 	if ( Com_ClientListContains( &cg.readyPlayers, score->playerNum ) ) {

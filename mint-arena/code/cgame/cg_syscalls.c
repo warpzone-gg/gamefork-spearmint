@@ -563,6 +563,14 @@ void		trap_SV_Shutdown( const char *msg ) {
 	syscall( CG_SV_SHUTDOWN, msg );
 }
 
+qboolean	trap_WZ_Text( const char *key, char *buf, int bufsize ) {
+	return syscall( CG_WZ_TEXT, key, buf, bufsize );
+}
+
+int			trap_WZ_Event( int localPlayerNum, const char *kind, const char *args ) {
+	return syscall( CG_WZ_EVENT, localPlayerNum, kind, args );
+}
+
 void		trap_GetGameState( gameState_t *gamestate ) {
 	syscall( CG_GETGAMESTATE, gamestate, sizeof ( gameState_t ) );
 }

@@ -1004,11 +1004,23 @@ default values.
 #define CVAR_USERINFO3		0x8000 // userinfo for third local player
 #define CVAR_USERINFO4		0x10000 // userinfo for fourth local player
 #define CVAR_CUSTOM_RESET	0x20000 // uses a custom game-specific reset string
+// Warpzone: userinfo for local players 5 to 12
+#define CVAR_USERINFO5		0x40000
+#define CVAR_USERINFO6		0x80000
+#define CVAR_USERINFO7		0x100000
+#define CVAR_USERINFO8		0x200000
+#define CVAR_USERINFO9		0x400000
+#define CVAR_USERINFO10		0x800000
+#define CVAR_USERINFO11		0x1000000
+#define CVAR_USERINFO12		0x2000000
+// userinfo flag of local player n (0-based)
+#define CVAR_USERINFO_FOR(n)	( (n) == 0 ? CVAR_USERINFO : (n) < 4 ? ( CVAR_USERINFO2 << ( (n) - 1 ) ) : ( CVAR_USERINFO5 << ( (n) - 4 ) ) )
 // These flags are only returned by the Cvar_Flags() function
 #define CVAR_MODIFIED		0x40000000	// Cvar was modified
 #define CVAR_NONEXISTENT	0x80000000	// Cvar doesn't exist.
 
-#define CVAR_USERINFO_ALL	(CVAR_USERINFO|CVAR_USERINFO2|CVAR_USERINFO3|CVAR_USERINFO4)
+#define CVAR_USERINFO_EXTRA	(CVAR_USERINFO2|CVAR_USERINFO3|CVAR_USERINFO4|CVAR_USERINFO5|CVAR_USERINFO6|CVAR_USERINFO7|CVAR_USERINFO8|CVAR_USERINFO9|CVAR_USERINFO10|CVAR_USERINFO11|CVAR_USERINFO12)
+#define CVAR_USERINFO_ALL	(CVAR_USERINFO|CVAR_USERINFO_EXTRA)
 
 // nothing outside the Cvar_*() functions should modify these fields!
 typedef struct cvar_s cvar_t;
@@ -1248,7 +1260,7 @@ typedef struct sharedPlayerState_s {
 // Max players for splitscreen
 // Also see CL_MAX_SPLITVIEW in client.h for lowering max supported splitview
 // clients in client/renderer, while still keep network and mod compatibility.
-#define MAX_SPLITVIEW 4
+#define MAX_SPLITVIEW 12 // Warpzone: 12 local players (was 4)
 
 //====================================================================
 

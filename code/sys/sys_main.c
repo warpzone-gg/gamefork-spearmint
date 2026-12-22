@@ -28,6 +28,10 @@ Suite 120, Rockville, Maryland 20850 USA.
 ===========================================================================
 */
 
+#if defined(__ANDROID__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE	// cpu_set_t, sched_setaffinity
+#endif
+
 #ifdef WIN32 // ZTM: for numlock state
 #include <windows.h>
 #endif
@@ -57,6 +61,7 @@ Suite 120, Rockville, Maryland 20850 USA.
 #endif
 
 #include "sys_local.h"
+#include "sys_warpzone.h"
 #include "sys_loadlib.h"
 
 #include "../qcommon/q_shared.h"
@@ -339,8 +344,109 @@ static __attribute__ ((noreturn)) void Sys_Exit( int exitCode )
 
 	Sys_PlatformExit( );
 
+#ifdef __ANDROID__
+	// the GL driver's exit handlers crash (destroyed mutexes) when run from the SDL thread
+	_exit( exitCode );
+#else
 	exit( exitCode );
+#endif
 }
+
+#ifdef __ANDROID__
+/*
+=================
+Android frame pacing help (Warpzone)
+
+The engine thread does ~8 ms of CPU work per frame (mostly the GL driver) and then
+waits for vsync, so the scheduler sees a half-idle thread, keeps it on slow cores
+and low clocks, and single frames take 20-30 ms: missed refreshes, visible stutter.
+1. The thread is pinned to the fastest cores (highest cpuinfo_max_freq, within 80%).
+2. Android 13+: a performance hint session (ADPF) gets the target frame work time and
+   every frame's actual CPU time, so the system raises clocks before frames run late.
+`com_androidPerf 0` turns both off (takes effect at the next start).
+=================
+*/
+#include <dlfcn.h>
+#include <sched.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+
+typedef void *( *apGetManager_t )( void );
+typedef void *( *apCreateSession_t )( void *manager, const int32_t *tids, size_t n, int64_t targetNs );
+typedef int ( *apReportActual_t )( void *session, int64_t actualNs );
+static apReportActual_t apReportActual;
+static void *apSession;
+static int64_t apLastCpu;
+
+static int64_t Sys_AndroidThreadCpuNs( void ) {
+	struct timespec ts;
+	clock_gettime( CLOCK_THREAD_CPUTIME_ID, &ts );
+	return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+void Sys_AndroidPerfInit( void ) {
+	int cpu, n = 0, maxFreq = 0, freq[32];
+	cpu_set_t set;
+	void *lib;
+
+	if ( !Cvar_Get( "com_androidPerf", "1", CVAR_ARCHIVE )->integer ) {
+		return;
+	}
+	for ( cpu = 0; cpu < 32; cpu++ ) {
+		FILE *f = fopen( va( "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu ), "r" );
+		freq[cpu] = 0;
+		if ( f ) {
+			if ( fscanf( f, "%d", &freq[cpu] ) != 1 ) {
+				freq[cpu] = 0;
+			}
+			fclose( f );
+		}
+		if ( freq[cpu] > maxFreq ) {
+			maxFreq = freq[cpu];
+		}
+	}
+	if ( maxFreq > 0 ) {
+		CPU_ZERO( &set );
+		for ( cpu = 0; cpu < 32; cpu++ ) {
+			if ( freq[cpu] >= maxFreq * 8 / 10 ) {
+				CPU_SET( cpu, &set );
+				n++;
+			}
+		}
+		if ( n > 0 && sched_setaffinity( 0, sizeof( set ), &set ) == 0 ) {
+			Com_Printf( "Android: engine thread on the %d fastest cores (%d MHz)\n", n, maxFreq / 1000 );
+		}
+	}
+	lib = dlopen( "libandroid.so", RTLD_NOW );
+	if ( lib ) {
+		apGetManager_t getManager = (apGetManager_t)dlsym( lib, "APerformanceHint_getManager" );
+		apCreateSession_t createSession = (apCreateSession_t)dlsym( lib, "APerformanceHint_createSession" );
+		apReportActual = (apReportActual_t)dlsym( lib, "APerformanceHint_reportActualWorkDuration" );
+		if ( getManager && createSession && apReportActual ) {
+			void *manager = getManager();
+			int32_t tid = (int32_t)syscall( SYS_gettid );
+			// target: 10 ms of CPU work, so a 60 Hz frame keeps room for the GPU and the queue
+			apSession = manager ? createSession( manager, &tid, 1, 10000000LL ) : NULL;
+		}
+		Com_Printf( "Android: performance hint session %s\n", apSession ? "on" : "not available" );
+	}
+	apLastCpu = Sys_AndroidThreadCpuNs();
+}
+
+void Sys_AndroidPerfFrame( void ) {
+	int64_t now;
+
+	if ( !apSession ) {
+		return;
+	}
+	now = Sys_AndroidThreadCpuNs();
+	if ( now > apLastCpu ) {
+		apReportActual( apSession, now - apLastCpu );
+	}
+	apLastCpu = now;
+}
+#endif
 
 /*
 =================
@@ -479,6 +585,8 @@ void Sys_Error( const char *error, ... )
 	Q_vsnprintf (string, sizeof(string), error, argptr);
 	va_end (argptr);
 
+	Sys_WarpzoneCrashed( va( "error: %s", string ) );
+
 	Sys_ErrorDialog( string );
 
 	Sys_Exit( 3 );
@@ -538,6 +646,50 @@ void Sys_UnloadDll( void *dllHandle )
 
 /*
 =================
+Sys_AndroidLibName
+
+Android (Warpzone): native code may only be loaded from the app's native
+library dir, where every library is called lib<name>.so. The renderer and
+game modules map to those names; the files in the game dirs are placeholders
+that only let the file system find the module.
+=================
+*/
+#ifdef __ANDROID__
+static const char *Sys_AndroidLibName( const char *path ) {
+	static char lib[MAX_OSPATH];
+	char dir[MAX_OSPATH];
+	const char *base = strrchr( path, '/' );
+	const char *mp;
+	char *s;
+
+	base = base ? base + 1 : path;
+	if ( !Q_strncmp( base, "lib", 3 ) ) {
+		return path;
+	}
+	Q_strncpyz( dir, path, sizeof( dir ) );
+	s = strrchr( dir, '/' );
+	if ( s ) {
+		*s = 0;
+	}
+	mp = strstr( dir, "missionpack" ) ? "-mp" : "";
+	Q_strncpyz( lib, "lib", sizeof( lib ) );
+	Q_strcat( lib, sizeof( lib ), base );
+	s = strstr( lib, "_" ARCH_STRING );
+	if ( s ) {
+		*s = 0;
+	} else if ( ( s = strrchr( lib, '.' ) ) != NULL ) {
+		*s = 0;
+	}
+	if ( !Q_strncmp( base, "mint-", 5 ) ) {
+		Q_strcat( lib, sizeof( lib ), mp );
+	}
+	Q_strcat( lib, sizeof( lib ), ".so" );
+	return lib;
+}
+#endif
+
+/*
+=================
 Sys_LoadDll
 
 First try to load library name from system library path,
@@ -555,7 +707,12 @@ void *Sys_LoadDll(const char *name, qboolean useSystemLib)
 		return NULL;
 	}
 
-	if(useSystemLib)
+#ifdef __ANDROID__
+	Com_Printf("Trying to load \"%s\" as \"%s\"...\n", name, Sys_AndroidLibName(name));
+	dllhandle = Sys_LoadLibrary(Sys_AndroidLibName(name));
+#endif
+
+	if(!dllhandle && useSystemLib)
 	{
 		Com_Printf("Trying to load \"%s\"...\n", name);
 		dllhandle = Sys_LoadLibrary(name);
@@ -635,6 +792,10 @@ void *Sys_LoadGameDll(const char *name,
 	}
 
 	Com_DPrintf( "Loading DLL file: %s\n", name);
+#ifdef __ANDROID__
+	libHandle = Sys_LoadLibrary(Sys_AndroidLibName(name));
+	if(!libHandle)
+#endif
 	libHandle = Sys_LoadLibrary(name);
 
 	if(!libHandle)
@@ -782,6 +943,9 @@ void Sys_SigHandler( int signal )
 	else
 	{
 		signalcaught = qtrue;
+		if ( signal != SIGTERM && signal != SIGINT ) {
+			Sys_WarpzoneCrashed( va( "signal %d", signal ) );
+		}
 		VM_Forced_Unload_Start();
 #ifndef DEDICATED
 		CL_Shutdown(va("Received signal %d", signal), qtrue, qtrue);
@@ -875,6 +1039,18 @@ int main( int argc, char **argv )
 			break;
 		}
 
+		// Warpzone launcher arguments are read by net_warpzone.c, not the console
+		if ( !Q_stricmpn( argv[i], "--warpzone-", 11 ) )
+		{
+			// flags (--warpzone-host, --warpzone-warp) have no value
+			if ( Q_stricmp( argv[i], "--warpzone-host" ) && Q_stricmp( argv[i], "--warpzone-warp" )
+				&& i + 1 < argc && argv[i + 1][0] != '+' && Q_stricmpn( argv[i + 1], "--", 2 ) )
+				i++;
+			continue;
+		}
+		if ( !Q_stricmpn( argv[i], "warpzone://", 11 ) )
+			continue;
+
 		containsSpaces = strchr(argv[i], ' ') != NULL;
 		if (containsSpaces)
 			Q_strcat( commandLine, sizeof( commandLine ), "\"" );
@@ -896,9 +1072,16 @@ int main( int argc, char **argv )
 	}
 #endif
 
+	// Warpzone: the player's Quake III Arena, else OpenArena (fetched once)
+	Sys_WarpzoneEnsureData( argc, argv, commandLine, sizeof( commandLine ) );
+
 	CON_Init( );
+	NET_WZ_SetArgs( argc, argv );
 	Com_Init( commandLine );
 	NET_Init( );
+	NET_WZ_Init( );
+
+	Sys_WarpzoneReportCrashes( );
 
 	signal( SIGILL, Sys_SigHandler );
 	signal( SIGFPE, Sys_SigHandler );

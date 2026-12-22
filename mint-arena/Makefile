@@ -1238,6 +1238,12 @@ Q3CGOBJ = \
   $(B)/$(BASEGAME)/ui/ui_team.o \
   $(B)/$(BASEGAME)/ui/ui_teamorders.o \
   $(B)/$(BASEGAME)/ui/ui_video.o \
+  $(B)/$(BASEGAME)/ui/ui_wzjoin.o \
+  $(B)/$(BASEGAME)/ui/ui_wzonline.o \
+  $(B)/$(BASEGAME)/ui/ui_wzstand.o \
+  $(B)/$(BASEGAME)/ui/ui_wzfriends.o \
+  $(B)/$(BASEGAME)/ui/ui_wzpad.o \
+  $(B)/$(BASEGAME)/ui/ui_wzwarp.o \
   \
   $(B)/$(BASEGAME)/qcommon/q_math.o \
   $(B)/$(BASEGAME)/qcommon/q_shared.o \
@@ -1345,7 +1351,13 @@ MPCGOBJ += \
   $(B)/$(MISSIONPACK)/q3ui/ui_startserver.o \
   $(B)/$(MISSIONPACK)/q3ui/ui_team.o \
   $(B)/$(MISSIONPACK)/q3ui/ui_teamorders.o \
-  $(B)/$(MISSIONPACK)/q3ui/ui_video.o
+  $(B)/$(MISSIONPACK)/q3ui/ui_video.o \
+  $(B)/$(MISSIONPACK)/q3ui/ui_wzjoin.o \
+  $(B)/$(MISSIONPACK)/q3ui/ui_wzonline.o \
+  $(B)/$(MISSIONPACK)/q3ui/ui_wzstand.o \
+  $(B)/$(MISSIONPACK)/q3ui/ui_wzfriends.o \
+  $(B)/$(MISSIONPACK)/q3ui/ui_wzpad.o \
+  $(B)/$(MISSIONPACK)/q3ui/ui_wzwarp.o
 
 ifeq ($(USE_MISSIONPACK_MP_HUD), 1)
 MPCGOBJ += \

@@ -476,6 +476,29 @@ char *MSG_ReadBigString( msg_t *msg ) {
 	return string;
 }
 
+// Warpzone: "connect" carries a userinfo for each of up to 12 local players
+char *MSG_ReadBigStringLine( msg_t *msg ) {
+	static char	string[BIG_INFO_STRING];
+	int		l,c;
+
+	l = 0;
+	do {
+		c = MSG_ReadByte(msg);		// use ReadByte so -1 is out of bounds
+		if (c == -1 || c == 0 || c == '\n') {
+			break;
+		}
+		// break only after reading all expected data from bitstream
+		if ( l >= sizeof(string)-1 ) {
+			break;
+		}
+		string[l++] = c;
+	} while (1);
+
+	string[l] = '\0';
+
+	return string;
+}
+
 char *MSG_ReadStringLine( msg_t *msg ) {
 	static char	string[MAX_STRING_CHARS];
 	int		l,c;

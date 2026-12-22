@@ -922,6 +922,8 @@ char *PlayerConnect( int playerNum, qboolean firstTime, qboolean isBot, int conn
 
 	player->pers.connected = CON_CONNECTING;
 	player->pers.initialSpawn = qtrue;
+	player->pers.wzSpectator = !isBot && atoi( Info_ValueForKey( userinfo, "wzspec" ) ) != 0;
+	player->pers.wzNewJoin = firstTime && !isBot;
 
 	// update player connection info
 	level.connections[connectionNum].numLocalPlayers++;
@@ -971,6 +973,218 @@ char *PlayerConnect( int playerNum, qboolean firstTime, qboolean isBot, int conn
 //		player->areabits = trap_HeapMalloc( (trap_AAS_PointReachabilityAreaIndex( NULL ) + 7) / 8 );
 
 	return NULL;
+}
+
+/*
+===========
+Warpzone drop-in, drop-out online
+
+A remote player (not on the host's machine) who leaves or loses the connection
+is replaced by a fill-in bot "<name> (bot)" that keeps their score; when they
+come back they take the seat back, score and all. A new remote player who joins
+the running match takes a regular bot's seat. Not in duels, ranked matches or
+single player; g_wzFillIn 0 turns it off. Local seats have their own fill-in
+bots (q3_ui ui_wzpad.c), named the same way.
+===========
+*/
+#define WZ_FILL_SUFFIX	" (bot)"
+
+typedef struct {
+	qboolean	used;
+	char		name[MAX_NETNAME];
+	int			persistant[MAX_PERSISTANT];
+	int			time;
+} wzFill_t;
+
+static wzFill_t	wzFill[MAX_CLIENTS];	// fill-in bots on their way in, with the score they get
+
+static void G_WzCleanName( const char *in, char *out, int outSize ) {
+	char	buf[MAX_NETNAME];
+	char	*s, *d;
+
+	Q_strncpyz( buf, in, sizeof( buf ) );
+	Q_CleanStr( buf );
+	for ( s = d = buf; *s; s++ ) {
+		if ( *s != '"' && *s != ';' && *s != '\\' ) {
+			*d++ = *s;
+		}
+	}
+	*d = '\0';
+	Q_strncpyz( out, buf, outSize );
+}
+
+// the fill-in bot's name for a player
+static void G_WzFillName( const char *netname, char *out, int outSize ) {
+	char	name[MAX_NETNAME];
+
+	G_WzCleanName( netname, name, MAX_NETNAME - (int)strlen( WZ_FILL_SUFFIX ) );
+	Com_sprintf( out, outSize, "%s%s", name[0] ? name : "Player", WZ_FILL_SUFFIX );
+}
+
+static qboolean G_WzFillActive( void ) {
+	char	match[64];
+
+	if ( !g_wzFillIn.integer || g_singlePlayer.integer || g_gametype.integer == GT_TOURNAMENT
+		|| level.intermissiontime || level.restarted ) {
+		return qfalse;
+	}
+	trap_Cvar_VariableStringBuffer( "wz_match", match, sizeof( match ) );
+	return !match[0];	// a ranked match is played by its players alone
+}
+
+static qboolean G_WzRemoteHuman( gentity_t *ent ) {
+	return ent->player && !( ent->r.svFlags & SVF_BOT ) && !ent->player->pers.localClient
+		&& !ent->player->pers.wzSpectator;
+}
+
+static void G_WzTakeScore( gplayer_t *to, const int *from ) {
+	to->ps.persistant[PERS_SCORE] = from[PERS_SCORE];
+	to->ps.persistant[PERS_KILLED] = from[PERS_KILLED];
+	to->ps.persistant[PERS_IMPRESSIVE_COUNT] = from[PERS_IMPRESSIVE_COUNT];
+	to->ps.persistant[PERS_EXCELLENT_COUNT] = from[PERS_EXCELLENT_COUNT];
+	to->ps.persistant[PERS_DEFEND_COUNT] = from[PERS_DEFEND_COUNT];
+	to->ps.persistant[PERS_ASSIST_COUNT] = from[PERS_ASSIST_COUNT];
+	to->ps.persistant[PERS_GAUNTLET_FRAG_COUNT] = from[PERS_GAUNTLET_FRAG_COUNT];
+	to->ps.persistant[PERS_CAPTURES] = from[PERS_CAPTURES];
+}
+
+static qboolean G_WzIsFillName( const char *netname ) {
+	char	name[MAX_NETNAME];
+	int		len, slen = strlen( WZ_FILL_SUFFIX );
+
+	G_WzCleanName( netname, name, sizeof( name ) );
+	len = strlen( name );
+	return len >= slen && !Q_stricmp( name + len - slen, WZ_FILL_SUFFIX );
+}
+
+/*
+A remote player leaves: a bot keeps the seat.
+*/
+void G_WzSeatLeft( gentity_t *ent ) {
+	gplayer_t	*player = ent->player;
+	wzFill_t	*f, *use = NULL;
+	const char	*team;
+	float		skill;
+	int			i;
+
+	if ( !G_WzRemoteHuman( ent ) || player->pers.connected != CON_CONNECTED
+		|| player->sess.sessionTeam == TEAM_SPECTATOR || !G_WzFillActive()
+		|| !trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
+		return;
+	}
+	for ( i = 0, f = wzFill; i < MAX_CLIENTS; i++, f++ ) {
+		if ( !f->used || level.time - f->time > 60000 ) {
+			use = f;
+			break;
+		}
+	}
+	if ( !use ) {
+		return;
+	}
+	use->used = qtrue;
+	use->time = level.time;
+	G_WzFillName( player->pers.netname, use->name, sizeof( use->name ) );
+	memcpy( use->persistant, player->ps.persistant, sizeof( use->persistant ) );
+
+	skill = trap_Cvar_VariableValue( "ui_warpSkill" );
+	if ( skill < 1 || skill > 5 ) {
+		skill = 3;
+	}
+	team = player->sess.sessionTeam == TEAM_RED ? "red" : player->sess.sessionTeam == TEAM_BLUE ? "blue" : "free";
+	trap_Cmd_ExecuteText( EXEC_APPEND, va( "addbot random %g %s 0 \"%s\"\n", skill, team, use->name ) );
+	trap_SendServerCommand( -1, va( "print \"%s" S_COLOR_WHITE " left: a bot keeps the seat until they are back\n\"", player->pers.netname ) );
+	G_LogPrintf( "WzFillIn: %s score %i\n", use->name, use->persistant[PERS_SCORE] );
+}
+
+/*
+A player enters the level: a fill-in bot gets the score of the player it stands
+in for; a returning player takes their bot's seat and score; a new remote
+player takes a regular bot's seat.
+*/
+void G_WzSeatBegin( gentity_t *ent ) {
+	gplayer_t	*player = ent->player;
+	gplayer_t	*other, *best;
+	char		fill[MAX_NETNAME], name[MAX_NETNAME];
+	wzFill_t	*f;
+	int			i;
+
+	if ( ent->r.svFlags & SVF_BOT ) {
+		G_WzCleanName( player->pers.netname, name, sizeof( name ) );
+		for ( i = 0, f = wzFill; i < MAX_CLIENTS; i++, f++ ) {
+			if ( f->used && !Q_stricmp( f->name, name ) ) {
+				G_WzTakeScore( player, f->persistant );
+				f->used = qfalse;
+				G_LogPrintf( "WzFillScore: %s score %i\n", name, player->ps.persistant[PERS_SCORE] );
+				break;
+			}
+		}
+		return;
+	}
+	if ( player->pers.wzSpectator ) {
+		// watching through Warpzone: follow somebody right away (ATTACK cycles)
+		if ( player->sess.spectatorState == SPECTATOR_FREE ) {
+			Cmd_FollowCycle_f( ent, 1 );
+		}
+		return;
+	}
+	if ( !G_WzRemoteHuman( ent ) || !player->pers.wzNewJoin || player->sess.sessionTeam == TEAM_SPECTATOR ) {
+		return;
+	}
+	player->pers.wzNewJoin = qfalse;
+	if ( !G_WzFillActive() ) {
+		return;
+	}
+
+	// back: the bot that kept the seat leaves, its score is the player's again
+	G_WzFillName( player->pers.netname, fill, sizeof( fill ) );
+	for ( i = 0, f = wzFill; i < MAX_CLIENTS; i++, f++ ) {
+		if ( f->used && !Q_stricmp( f->name, fill ) ) {
+			G_WzTakeScore( player, f->persistant );	// its bot is not in yet
+			f->used = qfalse;
+		}
+	}
+	for ( i = 0; i < level.maxplayers; i++ ) {
+		other = &level.players[i];
+		if ( other->pers.connected == CON_DISCONNECTED || !( g_entities[i].r.svFlags & SVF_BOT ) ) {
+			continue;
+		}
+		G_WzCleanName( other->pers.netname, name, sizeof( name ) );
+		if ( Q_stricmp( name, fill ) ) {
+			continue;
+		}
+		if ( other->pers.connected == CON_CONNECTED ) {
+			G_WzTakeScore( player, other->ps.persistant );
+		}
+		trap_SendServerCommand( -1, va( "print \"%s" S_COLOR_WHITE " is back and takes their seat again\n\"", player->pers.netname ) );
+		G_LogPrintf( "WzSeatBack: %i takes %i, score %i\n", (int)( player - level.players ), i, player->ps.persistant[PERS_SCORE] );
+		trap_DropPlayer( i, "gave the seat back" );
+		return;
+	}
+
+	// new: a regular bot (not somebody's fill-in) gives up its seat, on the own team if there is one
+	best = NULL;
+	for ( i = 0; i < level.maxplayers; i++ ) {
+		other = &level.players[i];
+		if ( other->pers.connected == CON_DISCONNECTED || !( g_entities[i].r.svFlags & SVF_BOT )
+			|| other->sess.sessionTeam == TEAM_SPECTATOR || G_WzIsFillName( other->pers.netname ) ) {
+			continue;
+		}
+		if ( !best ) {
+			best = other;
+		} else if ( g_gametype.integer >= GT_TEAM && ( other->sess.sessionTeam == player->sess.sessionTeam )
+			!= ( best->sess.sessionTeam == player->sess.sessionTeam ) ) {
+			if ( other->sess.sessionTeam == player->sess.sessionTeam ) {
+				best = other;
+			}
+		} else if ( other->ps.persistant[PERS_SCORE] < best->ps.persistant[PERS_SCORE] ) {
+			best = other;	// the weakest one goes
+		}
+	}
+	if ( best ) {
+		trap_SendServerCommand( -1, va( "print \"%s" S_COLOR_WHITE " takes the seat of %s\n\"", player->pers.netname, best->pers.netname ) );
+		G_LogPrintf( "WzSeatTaken: %i takes %i\n", (int)( player - level.players ), (int)( best - level.players ) );
+		trap_DropPlayer( best - level.players, "gave the seat to a player" );
+	}
 }
 
 /*
@@ -1038,6 +1252,8 @@ void PlayerBegin( int playerNum ) {
 	}
 	player->pers.initialSpawn = qfalse;
 	G_LogPrintf( "PlayerBegin: %i\n", playerNum );
+
+	G_WzSeatBegin( ent );
 
 	// count current players and rank for scoreboard
 	CalculateRanks();
@@ -1322,6 +1538,8 @@ qboolean PlayerDisconnect( int playerNum, qboolean force ) {
 	}
 
 	G_LogPrintf( "PlayerDisconnect: %i\n", playerNum );
+
+	G_WzSeatLeft( ent );
 
 	// if we are playing in tourney mode and losing, give a win to the other player
 	if ( (g_gametype.integer == GT_TOURNAMENT )

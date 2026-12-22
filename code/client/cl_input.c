@@ -492,7 +492,7 @@ void CL_WritePacket( void ) {
 		}
 
 		// write the local player bits
-		MSG_WriteByte( &buf, localPlayerBits );
+		MSG_WriteShort( &buf, localPlayerBits ); // Warpzone: 12 local players
 
 		// write the command count
 		MSG_WriteByte( &buf, count );

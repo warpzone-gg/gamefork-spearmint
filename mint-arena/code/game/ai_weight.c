@@ -126,6 +126,14 @@ int ReadFuzzyWeight(int source, fuzzyseperator_t *fs)
 		if (!ReadValue(source, &fs->weight)) return qfalse;
 		fs->minweight = fs->weight;
 		fs->maxweight = fs->weight;
+		// Warpzone: in headless bot training plain weights get a range to evolve in
+		if (bot_interbreed && bot_trainrange.value > 0 && fs->weight != 0)
+		{
+			float r = fabs(fs->weight) * bot_trainrange.value;
+			fs->type = WT_BALANCE;
+			fs->minweight = fs->weight - r;
+			fs->maxweight = fs->weight + r;
+		}
 	} //end if
 	if (!PC_ExpectTokenString(source, ";")) return qfalse;
 	return qtrue;
@@ -452,119 +460,84 @@ weightconfig_t *ReadWeightConfig(char *filename)
 	//
 	return config;
 } //end of the function ReadWeightConfig
-#if 0
 //===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
+// Warpzone: headless bot training writes the trained weights through the
+// game's file system (the original stdio writer was compiled out).
+// Weights are written as plain values: the file is a normal item weight file.
 //===========================================================================
-qboolean WriteFuzzyWeight(FILE *fp, fuzzyseperator_t *fs)
+static void WW_Printf(fileHandle_t f, int indent, const char *fmt, ...) __attribute__ ((format (printf, 3, 4)));
+static void WW_Printf(fileHandle_t f, int indent, const char *fmt, ...)
 {
-	if (fs->type == WT_BALANCE)
-	{
-		if (fprintf(fp, " return balance(") < 0) return qfalse;
-		if (!WriteFloat(fp, fs->weight)) return qfalse;
-		if (fprintf(fp, ",") < 0) return qfalse;
-		if (!WriteFloat(fp, fs->minweight)) return qfalse;
-		if (fprintf(fp, ",") < 0) return qfalse;
-		if (!WriteFloat(fp, fs->maxweight)) return qfalse;
-		if (fprintf(fp, ");\n") < 0) return qfalse;
-	} //end if
-	else
-	{
-		if (fprintf(fp, " return ") < 0) return qfalse;
-		if (!WriteFloat(fp, fs->weight)) return qfalse;
-		if (fprintf(fp, ";\n") < 0) return qfalse;
-	} //end else
-	return qtrue;
-} //end of the function WriteFuzzyWeight
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-qboolean WriteFuzzySeperators_r(FILE *fp, fuzzyseperator_t *fs, int indent)
+	char buf[256];
+	va_list ap;
+	int i;
+
+	for (i = 0; i < indent; i++) trap_FS_Write("\t", 1, f);
+	va_start(ap, fmt);
+	Q_vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	trap_FS_Write(buf, strlen(buf), f);
+}
+
+static void WriteFuzzyWeight(fileHandle_t f, fuzzyseperator_t *fs)
 {
-	if (!WriteIndent(fp, indent)) return qfalse;
-	if (fprintf(fp, "switch(%d)\n", fs->index) < 0) return qfalse;
-	if (!WriteIndent(fp, indent)) return qfalse;
-	if (fprintf(fp, "{\n") < 0) return qfalse;
+	// weights below zero are read back as zero anyway
+	WW_Printf(f, 0, " return %g;\n", fs->weight > 0 ? fs->weight : 0);
+}
+
+static void WriteFuzzySeperators_r(fileHandle_t f, fuzzyseperator_t *fs, int indent)
+{
+	WW_Printf(f, indent, "switch(%d)\n", fs->index);
+	WW_Printf(f, indent, "{\n");
 	indent++;
 	do
 	{
-		if (!WriteIndent(fp, indent)) return qfalse;
-		if (fs->next)
-		{
-			if (fprintf(fp, "case %d:", fs->value) < 0) return qfalse;
-		} //end if
-		else
-		{
-			if (fprintf(fp, "default:") < 0) return qfalse;
-		} //end else
+		if (fs->next) WW_Printf(f, indent, "case %d:", fs->value);
+		else WW_Printf(f, indent, "default:");
 		if (fs->child)
 		{
-			if (fprintf(fp, "\n") < 0) return qfalse;
-			if (!WriteIndent(fp, indent)) return qfalse;
-			if (fprintf(fp, "{\n") < 0) return qfalse;
-			if (!WriteFuzzySeperators_r(fp, fs->child, indent + 1)) return qfalse;
-			if (!WriteIndent(fp, indent)) return qfalse;
-			if (fs->next)
-			{
-				if (fprintf(fp, "} //end case\n") < 0) return qfalse;
-			} //end if
-			else
-			{
-				if (fprintf(fp, "} //end default\n") < 0) return qfalse;
-			} //end else
+			WW_Printf(f, 0, "\n");
+			WW_Printf(f, indent, "{\n");
+			WriteFuzzySeperators_r(f, fs->child, indent + 1);
+			WW_Printf(f, indent, "}\n");
 		} //end if
 		else
 		{
-			if (!WriteFuzzyWeight(fp, fs)) return qfalse;
+			WriteFuzzyWeight(f, fs);
 		} //end else
 		fs = fs->next;
 	} while(fs);
 	indent--;
-	if (!WriteIndent(fp, indent)) return qfalse;
-	if (fprintf(fp, "} //end switch\n") < 0) return qfalse;
-	return qtrue;
-} //end of the function WriteItemFuzzyWeights_r
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-qboolean WriteWeightConfig(char *filename, weightconfig_t *config)
+	WW_Printf(f, indent, "}\n");
+}
+
+qboolean WriteWeightConfig(const char *filename, weightconfig_t *config)
 {
 	int i;
-	FILE *fp;
+	fileHandle_t f;
 	weight_t *ifw;
 
-	fp = fopen(filename, "wb");
-	if (!fp) return qfalse;
+	if (trap_FS_FOpenFile(filename, &f, FS_WRITE) < 0 || !f) return qfalse;
 
+	WW_Printf(f, 0, "// trained by headless bot training (bot_interbreed) from %s\n", config->filename);
 	for (i = 0; i < config->numweights; i++)
 	{
 		ifw = &config->weights[i];
-		if (fprintf(fp, "\nweight \"%s\"\n", ifw->name) < 0) return qfalse;
-		if (fprintf(fp, "{\n") < 0) return qfalse;
+		WW_Printf(f, 0, "\nweight \"%s\"\n{\n", ifw->name);
 		if (ifw->firstseperator->index > 0)
 		{
-			if (!WriteFuzzySeperators_r(fp, ifw->firstseperator, 1)) return qfalse;
+			WriteFuzzySeperators_r(f, ifw->firstseperator, 1);
 		} //end if
 		else
 		{
-			if (!WriteIndent(fp, 1)) return qfalse;
-			if (!WriteFuzzyWeight(fp, ifw->firstseperator)) return qfalse;
+			WW_Printf(f, 1, "%s", "");
+			WriteFuzzyWeight(f, ifw->firstseperator);
 		} //end else
-		if (fprintf(fp, "} //end weight\n") < 0) return qfalse;
+		WW_Printf(f, 0, "}\n");
 	} //end for
-	fclose(fp);
+	trap_FS_FCloseFile(f);
 	return qtrue;
 } //end of the function WriteWeightConfig
-#endif
 //===========================================================================
 //
 // Parameter:				-
@@ -859,7 +832,7 @@ int InterbreedFuzzySeperator_r(fuzzyseperator_t *fs1, fuzzyseperator_t *fs2,
 			BotAI_Print(PRT_ERROR, "cannot interbreed weight configs, unequal child\n");
 			return qfalse;
 		} //end if
-		if (!InterbreedFuzzySeperator_r(fs2->child, fs2->child, fsout->child))
+		if (!InterbreedFuzzySeperator_r(fs1->child, fs2->child, fsout->child))
 		{
 			return qfalse;
 		} //end if
@@ -873,7 +846,7 @@ int InterbreedFuzzySeperator_r(fuzzyseperator_t *fs1, fuzzyseperator_t *fs2,
 		} //end if
 		fsout->weight = (fs1->weight + fs2->weight) / 2;
 		if (fsout->weight > fsout->maxweight) fsout->maxweight = fsout->weight;
-		if (fsout->weight > fsout->minweight) fsout->minweight = fsout->weight;
+		if (fsout->weight < fsout->minweight) fsout->minweight = fsout->weight;
 	} //end else if
 	if (fs1->next)
 	{

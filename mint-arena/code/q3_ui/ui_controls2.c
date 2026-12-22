@@ -317,156 +317,75 @@ static bind_t g_bindings[] =
 
 #define MINIBIND(id, d1,d2) {(char*)NULL, (char*)NULL, (id), 0, (d1), (d2), -1, -1}
 
-static bind_t g_bindings2[] =
-{
-	MINIBIND(ID_SHOWSCORES, -1, -1),
+// Warpzone: the same (empty) default binds for local players 2-12
 #ifdef MISSIONPACK_HUD
-	MINIBIND(ID_SCORESUP, -1, -1),
-	MINIBIND(ID_SCORESDOWN, -1, -1),
+#define EXTRA_BINDS_HUD MINIBIND(ID_SCORESUP, -1, -1), MINIBIND(ID_SCORESDOWN, -1, -1),
+#else
+#define EXTRA_BINDS_HUD
 #endif
-	MINIBIND(ID_USEITEM, -1, -1),
-	MINIBIND(ID_SPEED, -1, -1),
-	MINIBIND(ID_FORWARD, -1, -1),
-	MINIBIND(ID_BACKPEDAL, -1, -1),
-	MINIBIND(ID_MOVELEFT, -1, -1),
-	MINIBIND(ID_MOVERIGHT, -1, -1),
-	MINIBIND(ID_MOVEUP, -1, -1),
-	MINIBIND(ID_MOVEDOWN, -1, -1),
-	MINIBIND(ID_LEFT, -1, -1),
-	MINIBIND(ID_RIGHT, -1, -1),
-	MINIBIND(ID_STRAFE, -1, -1),
-	MINIBIND(ID_LOOKUP, -1, -1),
-	MINIBIND(ID_LOOKDOWN, -1, -1),
-	MINIBIND(ID_MOUSELOOK, -1, -1),
-	MINIBIND(ID_CENTERVIEW, -1, -1),
-	MINIBIND(ID_ZOOMVIEW, -1, -1),
-	MINIBIND(ID_WEAPON1, -1, -1),
-	MINIBIND(ID_WEAPON2, -1, -1),
-	MINIBIND(ID_WEAPON3, -1, -1),
-	MINIBIND(ID_WEAPON4, -1, -1),
-	MINIBIND(ID_WEAPON5, -1, -1),
-	MINIBIND(ID_WEAPON6, -1, -1),
-	MINIBIND(ID_WEAPON7, -1, -1),
-	MINIBIND(ID_WEAPON8, -1, -1),
-	MINIBIND(ID_WEAPON9, -1, -1),
 #ifdef MISSIONPACK
-	MINIBIND(ID_WEAPON11, -1, -1),
-	MINIBIND(ID_WEAPON12, -1, -1),
-	MINIBIND(ID_WEAPON13, -1, -1),
+#define EXTRA_BINDS_MP MINIBIND(ID_WEAPON11, -1, -1), MINIBIND(ID_WEAPON12, -1, -1), MINIBIND(ID_WEAPON13, -1, -1),
+#else
+#define EXTRA_BINDS_MP
 #endif
-	MINIBIND(ID_ATTACK, -1, -1),
-	MINIBIND(ID_WEAPPREV, -1, -1),
-	MINIBIND(ID_WEAPNEXT, -1, -1),
-	MINIBIND(ID_GESTURE, -1, -1),
-	MINIBIND(ID_CHAT, -1, -1),
-	MINIBIND(ID_CHAT2, -1, -1),
-	MINIBIND(ID_CHAT3, -1, -1),
-	MINIBIND(ID_CHAT4, -1, -1),
-	MINIBIND(0, -1, -1),
-};
+#define EXTRA_BINDS { \
+	MINIBIND(ID_SHOWSCORES, -1, -1), \
+	EXTRA_BINDS_HUD \
+	MINIBIND(ID_USEITEM, -1, -1), \
+	MINIBIND(ID_SPEED, -1, -1), \
+	MINIBIND(ID_FORWARD, -1, -1), \
+	MINIBIND(ID_BACKPEDAL, -1, -1), \
+	MINIBIND(ID_MOVELEFT, -1, -1), \
+	MINIBIND(ID_MOVERIGHT, -1, -1), \
+	MINIBIND(ID_MOVEUP, -1, -1), \
+	MINIBIND(ID_MOVEDOWN, -1, -1), \
+	MINIBIND(ID_LEFT, -1, -1), \
+	MINIBIND(ID_RIGHT, -1, -1), \
+	MINIBIND(ID_STRAFE, -1, -1), \
+	MINIBIND(ID_LOOKUP, -1, -1), \
+	MINIBIND(ID_LOOKDOWN, -1, -1), \
+	MINIBIND(ID_MOUSELOOK, -1, -1), \
+	MINIBIND(ID_CENTERVIEW, -1, -1), \
+	MINIBIND(ID_ZOOMVIEW, -1, -1), \
+	MINIBIND(ID_WEAPON1, -1, -1), \
+	MINIBIND(ID_WEAPON2, -1, -1), \
+	MINIBIND(ID_WEAPON3, -1, -1), \
+	MINIBIND(ID_WEAPON4, -1, -1), \
+	MINIBIND(ID_WEAPON5, -1, -1), \
+	MINIBIND(ID_WEAPON6, -1, -1), \
+	MINIBIND(ID_WEAPON7, -1, -1), \
+	MINIBIND(ID_WEAPON8, -1, -1), \
+	MINIBIND(ID_WEAPON9, -1, -1), \
+	EXTRA_BINDS_MP \
+	MINIBIND(ID_ATTACK, -1, -1), \
+	MINIBIND(ID_WEAPPREV, -1, -1), \
+	MINIBIND(ID_WEAPNEXT, -1, -1), \
+	MINIBIND(ID_GESTURE, -1, -1), \
+	MINIBIND(ID_CHAT, -1, -1), \
+	MINIBIND(ID_CHAT2, -1, -1), \
+	MINIBIND(ID_CHAT3, -1, -1), \
+	MINIBIND(ID_CHAT4, -1, -1), \
+	MINIBIND(0, -1, -1), \
+}
 
-static bind_t g_bindings3[] =
-{
-	MINIBIND(ID_SHOWSCORES, -1, -1),
-#ifdef MISSIONPACK_HUD
-	MINIBIND(ID_SCORESUP, -1, -1),
-	MINIBIND(ID_SCORESDOWN, -1, -1),
-#endif
-	MINIBIND(ID_USEITEM, -1, -1),
-	MINIBIND(ID_SPEED, -1, -1),
-	MINIBIND(ID_FORWARD, -1, -1),
-	MINIBIND(ID_BACKPEDAL, -1, -1),
-	MINIBIND(ID_MOVELEFT, -1, -1),
-	MINIBIND(ID_MOVERIGHT, -1, -1),
-	MINIBIND(ID_MOVEUP, -1, -1),
-	MINIBIND(ID_MOVEDOWN, -1, -1),
-	MINIBIND(ID_LEFT, -1, -1),
-	MINIBIND(ID_RIGHT, -1, -1),
-	MINIBIND(ID_STRAFE, -1, -1),
-	MINIBIND(ID_LOOKUP, -1, -1),
-	MINIBIND(ID_LOOKDOWN, -1, -1),
-	MINIBIND(ID_MOUSELOOK, -1, -1),
-	MINIBIND(ID_CENTERVIEW, -1, -1),
-	MINIBIND(ID_ZOOMVIEW, -1, -1),
-	MINIBIND(ID_WEAPON1, -1, -1),
-	MINIBIND(ID_WEAPON2, -1, -1),
-	MINIBIND(ID_WEAPON3, -1, -1),
-	MINIBIND(ID_WEAPON4, -1, -1),
-	MINIBIND(ID_WEAPON5, -1, -1),
-	MINIBIND(ID_WEAPON6, -1, -1),
-	MINIBIND(ID_WEAPON7, -1, -1),
-	MINIBIND(ID_WEAPON8, -1, -1),
-	MINIBIND(ID_WEAPON9, -1, -1),
-#ifdef MISSIONPACK
-	MINIBIND(ID_WEAPON11, -1, -1),
-	MINIBIND(ID_WEAPON12, -1, -1),
-	MINIBIND(ID_WEAPON13, -1, -1),
-#endif
-	MINIBIND(ID_ATTACK, -1, -1),
-	MINIBIND(ID_WEAPPREV, -1, -1),
-	MINIBIND(ID_WEAPNEXT, -1, -1),
-	MINIBIND(ID_GESTURE, -1, -1),
-	MINIBIND(ID_CHAT, -1, -1),
-	MINIBIND(ID_CHAT2, -1, -1),
-	MINIBIND(ID_CHAT3, -1, -1),
-	MINIBIND(ID_CHAT4, -1, -1),
-	MINIBIND(0, -1, -1),
-};
+static bind_t g_bindings2[] = EXTRA_BINDS;
+static bind_t g_bindings3[] = EXTRA_BINDS;
+static bind_t g_bindings4[] = EXTRA_BINDS;
+static bind_t g_bindings5[] = EXTRA_BINDS;
+static bind_t g_bindings6[] = EXTRA_BINDS;
+static bind_t g_bindings7[] = EXTRA_BINDS;
+static bind_t g_bindings8[] = EXTRA_BINDS;
+static bind_t g_bindings9[] = EXTRA_BINDS;
+static bind_t g_bindings10[] = EXTRA_BINDS;
+static bind_t g_bindings11[] = EXTRA_BINDS;
+static bind_t g_bindings12[] = EXTRA_BINDS;
 
-static bind_t g_bindings4[] =
-{
-	MINIBIND(ID_SHOWSCORES, -1, -1),
-#ifdef MISSIONPACK_HUD
-	MINIBIND(ID_SCORESUP, -1, -1),
-	MINIBIND(ID_SCORESDOWN, -1, -1),
-#endif
-	MINIBIND(ID_USEITEM, -1, -1),
-	MINIBIND(ID_SPEED, -1, -1),
-	MINIBIND(ID_FORWARD, -1, -1),
-	MINIBIND(ID_BACKPEDAL, -1, -1),
-	MINIBIND(ID_MOVELEFT, -1, -1),
-	MINIBIND(ID_MOVERIGHT, -1, -1),
-	MINIBIND(ID_MOVEUP, -1, -1),
-	MINIBIND(ID_MOVEDOWN, -1, -1),
-	MINIBIND(ID_LEFT, -1, -1),
-	MINIBIND(ID_RIGHT, -1, -1),
-	MINIBIND(ID_STRAFE, -1, -1),
-	MINIBIND(ID_LOOKUP, -1, -1),
-	MINIBIND(ID_LOOKDOWN, -1, -1),
-	MINIBIND(ID_MOUSELOOK, -1, -1),
-	MINIBIND(ID_CENTERVIEW, -1, -1),
-	MINIBIND(ID_ZOOMVIEW, -1, -1),
-	MINIBIND(ID_WEAPON1, -1, -1),
-	MINIBIND(ID_WEAPON2, -1, -1),
-	MINIBIND(ID_WEAPON3, -1, -1),
-	MINIBIND(ID_WEAPON4, -1, -1),
-	MINIBIND(ID_WEAPON5, -1, -1),
-	MINIBIND(ID_WEAPON6, -1, -1),
-	MINIBIND(ID_WEAPON7, -1, -1),
-	MINIBIND(ID_WEAPON8, -1, -1),
-	MINIBIND(ID_WEAPON9, -1, -1),
-#ifdef MISSIONPACK
-	MINIBIND(ID_WEAPON11, -1, -1),
-	MINIBIND(ID_WEAPON12, -1, -1),
-	MINIBIND(ID_WEAPON13, -1, -1),
-#endif
-	MINIBIND(ID_ATTACK, -1, -1),
-	MINIBIND(ID_WEAPPREV, -1, -1),
-	MINIBIND(ID_WEAPNEXT, -1, -1),
-	MINIBIND(ID_GESTURE, -1, -1),
-	MINIBIND(ID_CHAT, -1, -1),
-	MINIBIND(ID_CHAT2, -1, -1),
-	MINIBIND(ID_CHAT3, -1, -1),
-	MINIBIND(ID_CHAT4, -1, -1),
-	MINIBIND(0, -1, -1),
-};
 
 bind_t *g_bindings_list[MAX_SPLITVIEW] =
 {
 	g_bindings,
-	g_bindings2,
-	g_bindings3,
-	g_bindings4
+	g_bindings2, g_bindings3, g_bindings4, g_bindings5, g_bindings6, g_bindings7,
+	g_bindings8, g_bindings9, g_bindings10, g_bindings11, g_bindings12
 };
 
 static menucommon_s *g_movement_controls[] =
@@ -1177,7 +1096,6 @@ static sfxHandle_t Controls_MenuKey( int key )
 {
 	int			id;
 	int			i;
-	int			startJoyKey;
 	qboolean	found;
 	bind_t*		bindptr;
 	found = qfalse;
@@ -1222,34 +1140,8 @@ static sfxHandle_t Controls_MenuKey( int key )
 		// joystick the key was pressed on. This seems more intuitive since
 		// the user might not know which is the correct joystick and it's unlikely
 		// that a user wants binds for multiple players on a single joystick.
-		switch ( s_controls.localPlayerNum ) {
-			default:
-			case 0:
-				startJoyKey = K_FIRST_JOY;
-				break;
-			case 1:
-				startJoyKey = K_FIRST_2JOY;
-				break;
-			case 2:
-				startJoyKey = K_FIRST_3JOY;
-				break;
-			case 3:
-				startJoyKey = K_FIRST_4JOY;
-				break;
-		}
-
-		if ( key >= K_FIRST_JOY && key <= K_LAST_JOY ) {
-			key = startJoyKey + key - K_FIRST_JOY;
-		}
-		else if ( key >= K_FIRST_2JOY && key <= K_LAST_2JOY ) {
-			key = startJoyKey + key - K_FIRST_2JOY;
-		}
-		else if ( key >= K_FIRST_3JOY && key <= K_LAST_3JOY ) {
-			key = startJoyKey + key - K_FIRST_3JOY;
-		}
-		else if ( key >= K_FIRST_4JOY && key <= K_LAST_4JOY ) {
-			key = startJoyKey + key - K_FIRST_4JOY;
-		}
+		// Warpzone: players 1-12
+		key = Key_JoyForPlayer( key, s_controls.localPlayerNum );
 	}
 
 	s_controls.changesmade = qtrue;

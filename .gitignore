@@ -42,3 +42,13 @@ profile
 *.sdf
 *.opensdf
 *.suo
+
+# Warpzone
+/scratch/
+/.toolchain/
+/.state/
+/tools/
+/dist/
+/docs/spec/
+/.deps/
+/.public/

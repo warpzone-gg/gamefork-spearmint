@@ -1281,6 +1281,8 @@ void CG_NewPlayerInfo( int playerNum ) {
 	// replace whatever was there with the new one
 	newInfo.infoValid = qtrue;
 	*pi = newInfo;
+
+	CG_WzPlayerInfo( playerNum );
 }
 
 

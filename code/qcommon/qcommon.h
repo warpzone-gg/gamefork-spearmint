@@ -35,7 +35,8 @@ Suite 120, Rockville, Maryland 20850 USA.
 #include "../renderercommon/tr_public.h"
 
 // Engine name
-#define PRODUCT_NAME				"Spearmint"
+// Warpzone: our own names (we changed the network protocol and the VM API)
+#define PRODUCT_NAME				"Warpzone Arena"
 
 // Keep this in-sync with VERSION in Makefile.
 #ifndef PRODUCT_VERSION
@@ -48,11 +49,11 @@ Suite 120, Rockville, Maryland 20850 USA.
 // GNU/Linux: $HOME/.local/share/homepath-name (lower case and spaces replaced with hyphens)
 // MacOS: $HOME/Library/Application Support/Homepath Name
 // Windows: %APPDATA%\Homepath Name
-#define HOMEPATH_NAME				"Spearmint"
+#define HOMEPATH_NAME				"Warpzone Q3A"
 
 // Separates games in server browser. Must NOT contain whitespace (dpmaster will reject the game servers).
 // Change this if not compatible with Spearmint games aka cannot play them (such as if you break VM compatibility).
-#define GAMENAME_FOR_MASTER			"Spearmint"
+#define GAMENAME_FOR_MASTER			"WarpzoneArena"
 
 // Game's engine settings for compatibility and other information needed before loading CGame VM.
 // Probably don't need to change this, but if you break compatiblity feel free to give it a less stupid name.
@@ -90,7 +91,7 @@ Suite 120, Rockville, Maryland 20850 USA.
 //#define USE_FLEXIBLE_DISPLAY
 
 // URL protocol scheme. "quake3://connect/127.0.0.1"
-#define PROTOCOL_HANDLER			"spearmint"
+#define PROTOCOL_HANDLER			"wzarena"
 
 // Heartbeat for dpmaster protocol. You shouldn't change this unless you know what you're doing
 #define HEARTBEAT_FOR_MASTER		"DarkPlaces"
@@ -165,6 +166,7 @@ int		MSG_ReadLong (msg_t *sb);
 float	MSG_ReadFloat (msg_t *sb);
 char	*MSG_ReadString (msg_t *sb);
 char	*MSG_ReadBigString (msg_t *sb);
+char	*MSG_ReadBigStringLine (msg_t *sb);
 char	*MSG_ReadStringLine (msg_t *sb);
 float	MSG_ReadAngle16 (msg_t *sb);
 void	MSG_ReadData (msg_t *sb, void *buffer, int size);
@@ -226,7 +228,8 @@ typedef enum {
 	NA_IP,
 	NA_IP6,
 	NA_MULTICAST6,
-	NA_UNSPEC
+	NA_UNSPEC,
+	NA_WARPZONE				// a peer in a Warpzone room (net_warpzone.c), ip[0..3] = peer id
 } netadrtype_t;
 
 typedef enum {
@@ -265,6 +268,28 @@ qboolean	NET_GetLoopPacket (netsrc_t sock, netadr_t *net_from, msg_t *net_messag
 void		NET_JoinMulticast6(void);
 void		NET_LeaveMulticast6(void);
 void		NET_Sleep(int msec);
+
+// Warpzone rooms (net_warpzone.c)
+void		NET_WZ_SetArgs( int argc, char **argv );
+void		NET_WZ_Init( void );
+void		NET_WZ_Frame( void );
+void		NET_WZ_Shutdown( void );
+void		NET_WZ_Send( int length, const void *data, netadr_t to );
+qboolean	NET_WZ_GetPacket( netadr_t *from, msg_t *msg );
+void		NET_WZ_PeerToAdr( unsigned int peer, netadr_t *a );
+qboolean	NET_WZ_IsSpectator( netadr_t a );	// host: a machine that only watches (Warpzone spectator)
+int		NET_WZ_NumModPaks( void );		// Warpzone mods (active set or a room's), load order
+const char	*NET_WZ_ModPak( int i, const char **name );
+qboolean	NET_WZ_Text( const char *key, char *buf, int bufSize );	// our own UI text in the player's language
+const char	*NET_WZ_T( const char *key, const char *english );	// the same for the engine's own text
+void		NET_WZ_CommonSettings( void );	// launcher settings.json -> video/sound cvars when it changed
+int		NET_WZ_Event( int localPlayerNum, const char *kind, const char *args );	// cgame: match events, achievements
+// replays and synced binds: helpers in the client (cl_main.c)
+int		CL_WzMatchState( char *map, int mapSize );	// 0 not in a match, 1 playing, 2 watching a demo
+qboolean	CL_WzDemoRecording( char *name, int nameSize );
+// warp mode helpers in the client (cl_main.c, sdl_input.c)
+qboolean	CL_WzLocalPlayerActive( int localPlayerNum );
+void		IN_WzPlayerDevice( int localPlayerNum, char *buf, int size );
 
 
 #define	MAX_MSGLEN				32768		// max length of a message, which may
@@ -514,6 +539,7 @@ void	Cmd_AddCommandWithCompletion( const char *cmd_name, xcommand_t function, co
 // as a clc_clientCommand instead of executed locally
 
 void	Cmd_RemoveCommand( const char *cmd_name );
+qboolean	Cmd_Exists( const char *cmd_name );
 void	Cmd_RemoveCommandsByFunc( xcommand_t function );
 
 // don't allow VMs to remove system commands
@@ -989,6 +1015,12 @@ extern	cvar_t	*com_fs_pure;
 extern	cvar_t	*com_developer;
 extern	cvar_t	*com_dedicated;
 extern	cvar_t	*com_speeds;
+extern	cvar_t	*com_frameStats;
+extern	int	com_refreshRate;	// display refresh (Hz) when known, for com_frameSmooth
+#ifdef __ANDROID__
+void Sys_AndroidPerfInit( void );
+void Sys_AndroidPerfFrame( void );
+#endif
 extern	cvar_t	*com_timescale;
 extern	cvar_t	*com_sv_running;
 extern	cvar_t	*com_cl_running;
@@ -1184,6 +1216,7 @@ void CL_JoystickButtonEvent( int localPlayerNum, int button, qboolean down, unsi
 void CL_JoystickHatEvent( int localPlayerNum, int hat, int state, unsigned time );
 
 void CL_PacketEvent( netadr_t from, msg_t *msg );
+qboolean CL_ServerIsWarpzone( void );
 
 void CL_ConsolePrint( char *text );
 
@@ -1229,6 +1262,9 @@ void SV_Init( void );
 void SV_Shutdown( char *finalmsg );
 void SV_Frame( int msec );
 void SV_PacketEvent( netadr_t from, msg_t *msg );
+void SV_WarpzonePeerLeft( netadr_t from );
+qboolean SV_WarpzoneSpectator( netadr_t from );
+qboolean SV_WarpzonePlayer( int playerNum, netadr_t *adr, qboolean *first );
 int SV_FrameMsec(void);
 int SV_SendQueuedPackets(void);
 
@@ -1239,6 +1275,7 @@ void IN_Init( void *windowData );
 void IN_Frame( void );
 void IN_Shutdown( void );
 void IN_Restart( void );
+void IN_TouchDraw( void );	// Warpzone: on-screen touch controls
 
 /*
 ==============================================================

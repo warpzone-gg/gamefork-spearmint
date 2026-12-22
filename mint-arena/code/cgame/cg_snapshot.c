@@ -224,6 +224,8 @@ static void CG_TransitionSnapshot( void ) {
 	cg.cur_localPlayerNum = -1;
 	cg.cur_lc = NULL;
 	cg.cur_ps = NULL;
+
+	CG_WzMatchFrame();
 }
 
 

@@ -1377,6 +1377,7 @@ extern	vmCvar_t		cg_fov;
 extern	vmCvar_t		cg_zoomFov;
 extern	vmCvar_t		cg_weaponFov;
 extern	vmCvar_t		cg_splitviewVertical;
+extern	vmCvar_t		cg_splitviewLayout;
 extern	vmCvar_t		cg_splitviewThirdEqual;
 extern	vmCvar_t		cg_splitviewTextScale;
 extern	vmCvar_t		cg_hudTextScale;
@@ -1572,6 +1573,9 @@ void CG_AddBufferedSound( sfxHandle_t sfx);
 void CG_StepOffset( vec3_t vieworg );
 
 void CG_CalcVrect( void );
+void CG_SplitviewGrid( int n, int *cols, int *rows );
+float CG_TextScale( void );
+const fontInfo_t *CG_FontForStyle( int style );
 
 void CG_SetupFrustum( void );
 qboolean CG_CullPoint( vec3_t pt );
@@ -1704,6 +1708,16 @@ qboolean CG_InitTrueTypeFont( const char *name, int pointSize, float borderWidth
 fontInfo_t *CG_FontForScale( float scale );
 
 const glyphInfo_t *Text_GetGlyph( const fontInfo_t *font, unsigned long index );
+void Text_FallbackReset( void );
+const char *WZ_T( const char *key, const char *english );	// Warpzone: our UI text in the player's language
+// Warpzone: match events for replays, achievements (cg_main.c)
+void CG_WzMatchFrame( void );
+void CG_WzPlayerInfo( int playerNum );
+void CG_WzObituary( int target, int attacker, int mod );
+void CG_WzReward( int localPlayerNum, const char *what );
+void CG_WzMapRestart( void );
+void CG_WzScores( void );
+void WZ_T_Reset( void );
 float Text_Width( const char *text, const fontInfo_t *font, float scale, int limit );
 float Text_Height( const char *text, const fontInfo_t *font, float scale, int limit );
 void Text_PaintGlyph( float x, float y, float w, float h, const glyphInfo_t *glyph, float *gradientColor );

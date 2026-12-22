@@ -116,13 +116,15 @@ static const char *teamoverlay_names[] =
 
 static const char *splitvertical_names[] =
 {
-	"horizontal",
-	"vertical",
+	"auto",
+	"side by side",
+	"stacked",
 	NULL
 };
 
 static const char *splittextsize_names[] =
 {
+	"auto",
 	"small",
 	"medium",
 	"large",
@@ -153,15 +155,21 @@ static void Preferences_SetMenuItems( void ) {
 	s_preferences.forcemodel.curvalue		= trap_Cvar_VariableValue( "cg_forcemodel" ) != 0;
 	s_preferences.drawteamoverlay.curvalue	= Com_Clamp( 0, 3, trap_Cvar_VariableValue( "cg_drawTeamOverlay" ) );
 	s_preferences.allowdownload.curvalue	= trap_Cvar_VariableValue( "cl_allowDownload" ) != 0;
-	s_preferences.splitvertical.curvalue	= trap_Cvar_VariableValue( "cg_splitviewVertical" ) != 0;
+	// Warpzone: layout auto / side by side / stacked (cg_splitviewLayout, 2 views also cg_splitviewVertical)
+	s_preferences.splitvertical.curvalue	= Com_Clamp( 0, 2, trap_Cvar_VariableValue( "cg_splitviewLayout" ) );
+	if ( s_preferences.splitvertical.curvalue == 0 && trap_Cvar_VariableValue( "cg_splitviewVertical" ) ) {
+		s_preferences.splitvertical.curvalue	= 1;
+	}
 
 	textScale = trap_Cvar_VariableValue( "cg_splitviewTextScale" );
-	if ( textScale <= 1.0f ) {
+	if ( textScale <= 0.0f ) {
 		s_preferences.splittextsize.curvalue	= 0;
-	} else if ( textScale <= 1.5f ) {
+	} else if ( textScale <= 1.0f ) {
 		s_preferences.splittextsize.curvalue	= 1;
-	} else {
+	} else if ( textScale <= 1.5f ) {
 		s_preferences.splittextsize.curvalue	= 2;
+	} else {
+		s_preferences.splittextsize.curvalue	= 3;
 	}
 
 	s_preferences.thirdsize.curvalue		= trap_Cvar_VariableValue( "cg_splitviewThirdEqual" ) != 0;
@@ -235,11 +243,16 @@ static void Preferences_Event( void* ptr, int notification ) {
 		break;
 
 	case ID_SPLITVERTICAL:
-		trap_Cvar_SetValue( "cg_splitviewVertical", s_preferences.splitvertical.curvalue );
+		trap_Cvar_SetValue( "cg_splitviewLayout", s_preferences.splitvertical.curvalue );
+		trap_Cvar_SetValue( "cg_splitviewVertical", s_preferences.splitvertical.curvalue == 1 );
 		break;
 
 	case ID_SPLITTEXTSIZE:
-		trap_Cvar_SetValue( "cg_splitviewTextScale", 1.0f + (float)s_preferences.splittextsize.curvalue/2.0f );
+		if ( s_preferences.splittextsize.curvalue == 0 ) {
+			trap_Cvar_SetValue( "cg_splitviewTextScale", 0 );	// auto: fits the viewport
+		} else {
+			trap_Cvar_SetValue( "cg_splitviewTextScale", 0.5f + (float)s_preferences.splittextsize.curvalue/2.0f );
+		}
 		break;
 
 	case ID_THIRDSIZE:
@@ -480,7 +493,7 @@ static void Preferences_MenuInit( void ) {
 
 	y += BIGCHAR_HEIGHT+2;
 	s_preferences.splitvertical.generic.type		= MTYPE_SPINCONTROL;
-	s_preferences.splitvertical.generic.name		= "Splitscreen Mode:";
+	s_preferences.splitvertical.generic.name		= "Splitscreen Layout:";
 	s_preferences.splitvertical.generic.flags		= QMF_PULSEIFFOCUS|QMF_SMALLFONT;
 	s_preferences.splitvertical.generic.callback	= Preferences_Event;
 	s_preferences.splitvertical.generic.id			= ID_SPLITVERTICAL;

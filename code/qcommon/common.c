@@ -30,6 +30,9 @@ Suite 120, Rockville, Maryland 20850 USA.
 // common.c -- misc functions used in client and server
 
 #include "q_shared.h"
+#ifdef __ANDROID__
+#include <time.h>
+#endif
 #include "qcommon.h"
 #include <setjmp.h>
 #ifndef _WIN32
@@ -51,7 +54,7 @@ int demo_protocols[] =
 #define MIN_DEDICATED_COMHUNKMEGS 1
 #define MIN_COMHUNKMEGS		56
 #define DEF_COMHUNKMEGS 	384
-#define DEF_COMZONEMEGS		64
+#define DEF_COMZONEMEGS		192	// Warpzone: was 64, full after map load with bots and several local players
 #define DEF_COMHUNKMEGS_S	XSTRING(DEF_COMHUNKMEGS)
 #define DEF_COMZONEMEGS_S	XSTRING(DEF_COMZONEMEGS)
 
@@ -84,6 +87,8 @@ cvar_t	*com_altivec;
 cvar_t	*com_timedemo;
 cvar_t	*com_sv_running;
 cvar_t	*com_cl_running;
+cvar_t	*com_frameStats;
+cvar_t	*com_frameSmooth;
 cvar_t	*com_logfile;		// 1 = buffer log, 2 = flush after each print
 cvar_t	*com_pipefile;
 cvar_t	*com_showtrace;
@@ -2561,6 +2566,16 @@ int Com_EventLoop( void ) {
 				}
 			}
 
+			// packets through the Warpzone room: to the server when this machine hosts
+			NET_WZ_Frame();
+			while ( NET_WZ_GetPacket( &evFrom, &buf ) ) {
+				if ( com_sv_running->integer ) {
+					Com_RunAndTimeServerPacket( &evFrom, &buf );
+				} else {
+					CL_PacketEvent( evFrom, &buf );
+				}
+			}
+
 			return ev.evTime;
 		}
 
@@ -2973,8 +2988,33 @@ void Com_Init( char *commandLine ) {
 
 	Com_ExecuteCfg();
 
+#ifndef DEDICATED
+	// Warpzone: the launcher's display/volume settings, when they changed since the last start
+	NET_WZ_CommonSettings();
+#endif
+#ifdef __ANDROID__
+	// Warpzone: phones and tablets get vsync-paced frames (com_maxfps 85 on a 60 Hz screen
+	// stuttered) and the GL2 effects they cannot afford at 60 fps; once per wz_androidGfx
+	// version, so a player's own choices stay after that
+	if ( Cvar_Get( "wz_androidGfx", "0", CVAR_ARCHIVE )->integer < 1 ) {
+		Cvar_Set( "r_swapInterval", "1" );
+		Cvar_Set( "com_maxfps", "0" );
+		Cvar_Set( "r_normalMapping", "0" );
+		Cvar_Set( "r_specularMapping", "0" );
+		Cvar_Set( "r_deluxeMapping", "0" );
+		Cvar_Set( "r_sunShadows", "0" );
+		Cvar_Set( "r_sunlightMode", "0" );
+		Cvar_Set( "r_hdr", "0" );
+		Cvar_Set( "r_postProcess", "0" );
+		Cvar_Set( "wz_androidGfx", "1" );
+	}
+#endif
+
 	// override anything from the config files with command line args
 	Com_StartupVariable( NULL );
+#ifdef __ANDROID__
+	Sys_AndroidPerfInit();
+#endif
 
   // get dedicated here for proper hunk megs initialization
 #ifdef DEDICATED
@@ -3006,6 +3046,12 @@ void Com_Init( char *commandLine ) {
 #endif
 	com_singlePlayerActive = Cvar_Get ("ui_singlePlayerActive", "0", CVAR_SYSTEMINFO | CVAR_ROM);
 
+	com_frameStats = Cvar_Get ("com_frameStats", "0", CVAR_TEMP );
+#ifdef __ANDROID__
+	com_frameSmooth = Cvar_Get ("com_frameSmooth", "1", CVAR_ARCHIVE );
+#else
+	com_frameSmooth = Cvar_Get ("com_frameSmooth", "0", CVAR_ARCHIVE );
+#endif
 	com_logfile = Cvar_Get ("logfile", "0", CVAR_TEMP );
 
 	com_timescale = Cvar_Get ("timescale", "1", CVAR_CHEAT | CVAR_SYSTEMINFO );
@@ -3502,6 +3548,144 @@ int Com_TimeVal(int minMsec)
 Com_Frame
 =================
 */
+/*
+=================
+Com_FrameStats
+
+Warpzone: com_frameStats N prints the frame pacing every N seconds (average fps,
+slowest frame, frames over 20 ms = missed a 60 Hz refresh, frames over 34 ms).
+For measuring on phones from the console log.
+=================
+*/
+/*
+=================
+Com_SmoothMsec
+
+Warpzone: com_frameSmooth 1 (default on Android), com_refreshRate = the display's Hz
+(sdl_input.c keeps it current). With vsync the screen shows
+a new frame every refresh, but the moment the engine thread wakes up varies (on Android
+it blocks wherever the driver waits for a free buffer), so measured frame times
+jitter (21, 12, 18, 15 ms ...) and the game clock advances unevenly although
+frames are shown evenly: motion judders. Advance the clock by whole refresh periods
+instead; real time and game time may drift apart by at most two periods.
+=================
+*/
+static int com_smoothedMsec;	// the last result, for com_frameStats traces
+
+static int Com_SmoothMsec( int msec ) {
+	static double drift, frac;
+	double period, fed;
+	int n, out;
+
+	if ( !com_frameSmooth || !com_frameSmooth->integer || com_refreshRate < 20 || com_timedemo->integer
+		|| com_dedicated->integer || !Cvar_VariableIntegerValue( "r_swapInterval" ) ) {
+		drift = frac = 0;
+		return msec;
+	}
+	period = 1000.0 / com_refreshRate;
+	if ( msec > period * 6 || msec <= 0 ) {
+		// a hitch (loading, paused): real time
+		drift = frac = 0;
+		return msec;
+	}
+	n = (int)( ( msec + drift ) / period + 0.5 );
+	if ( n < 1 ) {
+		n = 1;
+	}
+	fed = n * period;
+	drift += msec - fed;
+	if ( drift > period * 2 ) {
+		fed += drift - period * 2;
+		drift = period * 2;
+	} else if ( drift < -period * 2 ) {
+		fed += drift + period * 2;
+		drift = -period * 2;
+	}
+	frac += fed;
+	out = (int)frac;
+	frac -= out;
+	com_smoothedMsec = out;
+	return out;
+}
+
+int com_refreshRate;
+
+static int fsSv, fsCl;	// this frame's server and client time (ms)
+
+static void Com_FrameStats( int msec ) {
+	static int start, frames, worst, over20, over34;
+	static int sum[8], peak[8];
+	static int64_t lastCpu;
+	int64_t cpuNow = 0;
+	int now, i, t[8];
+
+	if ( !com_frameStats || com_frameStats->integer <= 0 || com_dedicated->integer ) {
+		start = 0;
+		return;
+	}
+	now = Sys_Milliseconds();
+	if ( !start ) {
+		start = now;
+		frames = worst = over20 = over34 = 0;
+		Com_Memset( sum, 0, sizeof( sum ) );
+		Com_Memset( peak, 0, sizeof( peak ) );
+		return;
+	}
+	frames++;
+	if ( msec > worst ) {
+		worst = msec;
+	}
+	if ( msec > 20 ) {
+		over20++;
+	}
+	if ( msec > 34 ) {
+		over34++;
+	}
+	// the previous frame's parts: server (with game), game, client, renderer front end, back end (with swap)
+	t[0] = fsSv; t[1] = time_game; t[2] = fsCl; t[3] = time_frontend; t[4] = time_backend;
+	t[5] = Cvar_VariableIntegerValue( "r_finishMsec" ); t[6] = Cvar_VariableIntegerValue( "r_swapMsec" );
+#ifdef __ANDROID__
+	{
+		// the engine thread's CPU time (100 us units), without the time it waited
+		struct timespec ts;
+		clock_gettime( CLOCK_THREAD_CPUTIME_ID, &ts );
+		cpuNow = (int64_t)ts.tv_sec * 10000 + ts.tv_nsec / 100000;
+	}
+#endif
+	t[7] = lastCpu ? (int)( cpuNow - lastCpu ) : 0;
+	lastCpu = cpuNow;
+	for ( i = 0; i < 8; i++ ) {
+		sum[i] += t[i];
+		if ( t[i] > peak[i] ) {
+			peak[i] = t[i];
+		}
+	}
+	if ( com_frameStats->integer >= 100 && frames <= 300 ) {
+		// com_frameStats 1xx: also every frame of the first 300 per window
+		static int lastCpu;
+		int cpu = 0;
+#ifdef __ANDROID__
+		struct timespec ts;
+		clock_gettime( CLOCK_THREAD_CPUTIME_ID, &ts );
+		cpu = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+		Com_Printf( "ft %i sv %i cl %i rf %i bk %i fin %i swap %i cpu %i sm %i\n", msec, t[0], t[2], t[3], t[4], t[5], t[6], cpu - lastCpu, com_smoothedMsec );
+		lastCpu = cpu;
+	}
+	if ( now - start >= ( com_frameStats->integer % 100 ) * 1000 ) {
+		Com_Printf( "framestats: %.1f fps, worst %i ms, %i over 20 ms, %i over 34 ms (%i frames)"
+			" %i Hz avg/max ms sv %.1f/%i gm %.1f/%i cl %.1f/%i rf %.1f/%i bk %.1f/%i finish %.1f/%i swap %.1f/%i cpu %.1f/%.1f\n",
+			frames * 1000.0f / ( now - start ), worst, over20, over34, frames, com_refreshRate,
+			(float)sum[0] / frames, peak[0], (float)sum[1] / frames, peak[1], (float)sum[2] / frames, peak[2],
+			(float)sum[3] / frames, peak[3], (float)sum[4] / frames, peak[4],
+			(float)sum[5] / frames, peak[5], (float)sum[6] / frames, peak[6], sum[7] / 10.0f / frames, peak[7] / 10.0f );
+		start = now;
+		frames = worst = over20 = over34 = 0;
+		Com_Memset( sum, 0, sizeof( sum ) );
+		Com_Memset( peak, 0, sizeof( peak ) );
+	}
+}
+
 void Com_Frame( void ) {
 
 	int		msec, minMsec;
@@ -3591,6 +3775,8 @@ void Com_Frame( void ) {
 	com_frameTime = Com_EventLoop();
 	
 	msec = com_frameTime - lastTime;
+	Com_FrameStats( msec );
+	msec = Com_SmoothMsec( msec );
 
 	Cbuf_Execute ();
 
@@ -3612,7 +3798,13 @@ void Com_Frame( void ) {
 		timeBeforeServer = Sys_Milliseconds ();
 	}
 
-	SV_Frame( msec );
+	if ( com_frameStats->integer > 0 ) {
+		fsSv = Sys_Milliseconds();
+		SV_Frame( msec );
+		fsSv = Sys_Milliseconds() - fsSv;
+	} else {
+		SV_Frame( msec );
+	}
 
 	// if "dedicated" has been modified, start up
 	// or shut down the client system.
@@ -3650,7 +3842,13 @@ void Com_Frame( void ) {
 		timeBeforeClient = Sys_Milliseconds ();
 	}
 
-	CL_Frame( msec );
+	if ( com_frameStats->integer > 0 ) {
+		fsCl = Sys_Milliseconds();
+		CL_Frame( msec );
+		fsCl = Sys_Milliseconds() - fsCl;
+	} else {
+		CL_Frame( msec );
+	}
 
 	if ( com_speeds->integer ) {
 		timeAfter = Sys_Milliseconds ();
@@ -3701,6 +3899,10 @@ void Com_Frame( void ) {
 
 	Com_ReadFromPipe( );
 
+#ifdef __ANDROID__
+	Sys_AndroidPerfFrame();
+#endif
+
 	com_frameNumber++;
 }
 
@@ -3710,6 +3912,8 @@ Com_Shutdown
 =================
 */
 void Com_Shutdown (void) {
+	NET_WZ_Shutdown();
+
 	if (logfile) {
 		FS_FCloseFile (logfile);
 		logfile = 0;

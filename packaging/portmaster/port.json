@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "name": "quake3wz.zip",
+  "items": ["Quake III Arena.sh", "quake3wz"],
+  "items_opt": [],
+  "attr": {
+    "title": "Quake III Arena (Warpzone)",
+    "porter": ["Warpzone"],
+    "desc": "Quake III Arena on Spearmint with split screen for up to 12 controllers and online play through Warpzone. Uses the free OpenArena data (downloaded once, about 400 MB) unless you copy your own Quake III Arena baseq3 pk3 files into ports/quake3wz/baseq3.",
+    "inst": "Ready to run: the free OpenArena game data is downloaded on the first start (Wi-Fi needed once). For Quake III Arena itself copy baseq3/pak0.pk3 to pak8.pk3 into ports/quake3wz/baseq3.",
+    "genres": ["fps"],
+    "image": null,
+    "rtr": true,
+    "exp": false,
+    "runtime": null,
+    "reqs": [],
+    "arch": ["aarch64"]
+  }
+}

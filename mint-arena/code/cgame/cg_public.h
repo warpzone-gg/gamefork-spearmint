@@ -255,6 +255,8 @@ typedef enum {
 	CG_GET_VOIP_MUTE_ALL,
 	CG_CMD_AUTOCOMPLETE,
 	CG_SV_SHUTDOWN,
+	CG_WZ_TEXT,			// Warpzone: ( const char *key, char *buf, int bufsize ) -> qtrue if translated
+	CG_WZ_EVENT,		// Warpzone: ( int localPlayerNum, const char *kind, const char *args ) -> int (match events, achievements)
 
 	// note: these were not originally available in ui
 	CG_GETGAMESTATE = 150,

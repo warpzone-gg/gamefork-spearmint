@@ -455,6 +455,16 @@ ifneq (,$(findstring "$(PLATFORM)", "linux" "gnu_kfreebsd" "kfreebsd-gnu" "gnu")
     BASE_CFLAGS += -m64
   endif
   endif
+  # Android (scripts/build-android.sh): PLATFORM=linux built with the NDK's clang; the client is
+  # libmain.so for SDLActivity, renderers and game modules are loaded from the app's native lib dir
+  ifeq ($(ANDROID),1)
+    BASE_CFLAGS += -fPIC -D__ANDROID_WZ__
+    THREAD_LIBS =
+    LIBS = -ldl -lm -llog
+    CLIENT_LDFLAGS += -shared -Wl,-soname,libmain.so -Wl,--no-undefined
+    CLIENT_LIBS += -landroid -lGLESv2
+    HAVE_VM_COMPILED = false
+  endif
 else # ifeq Linux
 
 #############################################################################
@@ -1244,6 +1254,37 @@ ifeq ($(USE_OPENAL),1)
   endif
 endif
 
+
+# Warpzone online play (code/qcommon/net_warpzone.c): libwarpzone from the Warpzone platform's
+# releases, fetched by scripts/fetch-libwarpzone.sh <target> into .deps/libwarpzone/<target>
+ifeq ($(PLATFORM),linux)
+  ifeq ($(ANDROID),1)
+    WARPZONE_TARGET ?= $(ARCH)-linux-android
+    WARPZONE_NATIVE_LIBS = -llog -ldl -lm
+  else
+    WARPZONE_TARGET ?= $(ARCH)-linux-gnu
+    WARPZONE_NATIVE_LIBS = -lpthread -ldl -lm -lrt -lutil
+  endif
+endif
+ifeq ($(PLATFORM),mingw32)
+  ifeq ($(ARCH),x86_64)
+    WARPZONE_TARGET ?= x86_64-windows-gnu
+  endif
+  WARPZONE_NATIVE_LIBS = -lkernel32 -ladvapi32 -lntdll -luserenv -lws2_32 -lbcrypt -ldbghelp -lsynchronization \
+    -Wl,-Bstatic -lpthread -Wl,-Bdynamic
+endif
+ifeq ($(PLATFORM),darwin)
+  WARPZONE_TARGET ?= universal-apple-darwin
+  WARPZONE_NATIVE_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm
+endif
+ifneq ($(WARPZONE_TARGET),)
+  WARPZONE_DIR ?= $(MOUNT_DIR)/../.deps/libwarpzone/$(WARPZONE_TARGET)
+  ifneq ($(wildcard $(WARPZONE_DIR)/lib/libwarpzone.a),)
+    CLIENT_CFLAGS += -DUSE_WARPZONE -I$(WARPZONE_DIR)/include
+    CLIENT_LIBS += $(WARPZONE_DIR)/lib/libwarpzone.a $(WARPZONE_NATIVE_LIBS)
+  endif
+endif
+
 ifeq ($(USE_CURL),1)
   CLIENT_CFLAGS += -DUSE_CURL
   ifeq ($(USE_CURL_DLOPEN),1)
@@ -1428,6 +1469,8 @@ ifeq ($(USE_GIT),1)
 endif
 
 BASE_CFLAGS += -DBASEGAME=\\\"$(BASEGAME)\\\"
+# Warpzone: version and report URL from scripts/build-release.sh (Makefile.local)
+BASE_CFLAGS += $(WZ_CFLAGS)
 BASE_CFLAGS += -DRENDERER_PREFIX=\\\"$(RENDERER_PREFIX)\\\"
 BASE_CFLAGS += -Wformat=2 -Wno-format-zero-length -Wformat-security -Wno-format-nonliteral
 BASE_CFLAGS += -Wstrict-aliasing=2 -Wmissing-format-attribute
@@ -1724,6 +1767,7 @@ Q3OBJ = \
   $(B)/client/msg.o \
   $(B)/client/net_chan.o \
   $(B)/client/net_ip.o \
+  $(B)/client/net_warpzone.o \
   $(B)/client/huffman.o \
   \
   $(B)/client/snd_altivec.o \
@@ -1774,7 +1818,8 @@ Q3OBJ = \
   \
   $(B)/client/con_log.o \
   $(B)/client/sys_autoupdater.o \
-  $(B)/client/sys_main.o
+  $(B)/client/sys_main.o \
+  $(B)/client/sys_warpzone.o
 
 ifdef MINGW
   Q3OBJ += \
@@ -2348,6 +2393,7 @@ Q3DOBJ = \
   $(B)/ded/msg.o \
   $(B)/ded/net_chan.o \
   $(B)/ded/net_ip.o \
+  $(B)/ded/net_warpzone.o \
   $(B)/ded/huffman.o \
   \
   $(B)/ded/q_math.o \
@@ -2369,7 +2415,8 @@ Q3DOBJ = \
   \
   $(B)/ded/con_log.o \
   $(B)/ded/sys_autoupdater.o \
-  $(B)/ded/sys_main.o
+  $(B)/ded/sys_main.o \
+  $(B)/ded/sys_warpzone.o
 
 ifneq ($(SERVER_USE_RENDERER_DLOPEN),1)
   Q3DOBJ += \

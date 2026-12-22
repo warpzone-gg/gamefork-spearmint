@@ -216,7 +216,116 @@ qboolean CG_InitTrueTypeFont( const char *name, int pointSize, float borderWidth
 	return qtrue;
 }
 
+/*
+Warpzone: text beyond what a font has (Cyrillic, Chinese, accented letters in Quake's ASCII
+bitmap fonts) comes from fonts/wzintl.otf, registered a page of 256 codepoints at a time
+(the renderer's "name#<page>"), scaled to the cap height of the font it stands in for.
+*/
+#define WZ_FB_FONT		"fonts/wzintl.otf"
+#define WZ_FB_POINTS	24
+#define WZ_FB_PAGES		0x1100
+#define WZ_FB_MAX		72
+
+static fontInfo_t	wzFbFonts[WZ_FB_MAX];
+static short		wzFbPage[WZ_FB_PAGES];	// 0 not tried, -1 none, else index + 1
+static int			wzFbCount;
+static glyphInfo_t	wzFbScratch[8];
+static int			wzFbNext;
+
+static const fontInfo_t *Text_FallbackPage( int page ) {
+	fontInfo_t *f;
+
+	if ( page < 0 || page >= WZ_FB_PAGES ) {
+		return NULL;
+	}
+	if ( !wzFbPage[page] ) {
+		wzFbPage[page] = -1;
+		if ( wzFbCount < WZ_FB_MAX ) {
+			f = &wzFbFonts[wzFbCount];
+			memset( f, 0, sizeof( *f ) );
+			trap_R_RegisterFont( page ? va( "%s#%d", WZ_FB_FONT, page ) : WZ_FB_FONT, WZ_FB_POINTS, 0, qfalse, f );
+			if ( f->glyphScale > 0 ) {
+				wzFbPage[page] = ++wzFbCount;
+			}
+		}
+	}
+	return wzFbPage[page] > 0 ? &wzFbFonts[wzFbPage[page] - 1] : NULL;
+}
+
+// forget the pages (the renderer drops its fonts on a vid_restart)
+void Text_FallbackReset( void ) {
+	memset( wzFbPage, 0, sizeof( wzFbPage ) );
+	wzFbCount = 0;
+}
+
+static const glyphInfo_t *Text_FallbackGlyph( const fontInfo_t *font, unsigned long cp ) {
+	const fontInfo_t	*fb, *base;
+	const glyphInfo_t	*g;
+	glyphInfo_t			*out;
+	float				cap, fbCap, k, shift = 0;
+	qboolean			bitmap = !Q_stricmpn( font->name, "bitmap", 6 );
+	qboolean			caps = !Q_stricmp( font->name, "bitmappropfont" ) || !Q_stricmp( font->name, "bitmapbannerfont" );
+
+	// Quake's proportional fonts only have capitals: so do the letters standing in for them
+	if ( caps ) {
+		if ( ( cp >= 0xE0 && cp <= 0xFE && cp != 0xF7 ) || ( cp >= 0x430 && cp <= 0x44F ) ) {
+			cp -= 0x20;
+		} else if ( cp >= 0x450 && cp <= 0x45F ) {
+			cp -= 0x50;
+		} else if ( ( ( cp >= 0x100 && cp <= 0x137 && cp != 0x131 ) || ( cp >= 0x14A && cp <= 0x177 ) ) && ( cp & 1 ) ) {
+			cp -= 1;
+		} else if ( ( ( cp >= 0x139 && cp <= 0x148 ) || ( cp >= 0x179 && cp <= 0x17E ) ) && !( cp & 1 ) ) {
+			cp -= 1;
+		}
+	}
+
+	fb = Text_FallbackPage( (int)( cp >> 8 ) );
+	base = Text_FallbackPage( 0 );
+	if ( !fb || !base ) {
+		return NULL;
+	}
+	g = &fb->glyphs[cp & 255];
+	if ( !g->xSkip && !g->imageWidth ) {
+		return NULL;
+	}
+	// cap heights in virtual units: the bitmap fonts' 'A' is their whole cell
+	cap = font->glyphs['A'].height * font->glyphScale;
+	if ( caps ) {
+		shift = cap * 0.06f;
+		cap *= 0.6f;
+	} else if ( bitmap ) {
+		shift = cap * 0.14f;
+		cap *= 0.72f;
+	}
+	fbCap = base->glyphs['A'].height * base->glyphScale;
+	if ( cap <= 0 || fbCap <= 0 || font->glyphScale <= 0 ) {
+		return NULL;
+	}
+	k = cap / fbCap * fb->glyphScale / font->glyphScale;	// fallback glyph units -> this font's
+
+	out = &wzFbScratch[wzFbNext++ & 7];
+	*out = *g;
+	out->height = (int)( g->height * k + 0.5f );
+	out->top = (int)( g->top * k + 0.5f + shift / font->glyphScale );
+	out->left = (int)( g->left * k + 0.5f );
+	out->xSkip = (int)( g->xSkip * k + 0.5f );
+	out->imageWidth = (int)( g->imageWidth * k + 0.5f );
+	out->imageHeight = (int)( g->imageHeight * k + 0.5f );
+	out->pitch = (int)( g->pitch * k + 0.5f );
+	return out;
+}
+
 const glyphInfo_t *Text_GetGlyph( const fontInfo_t *font, unsigned long index ) {
+	const glyphInfo_t *g;
+
+	if ( index >= 128 && index != GLYPH_INSERT && index != GLYPH_OVERSTRIKE
+		&& ( index >= GLYPHS_PER_FONT || !Q_stricmpn( font->name, "bitmap", 6 )
+			|| ( !font->glyphs[index].xSkip && !font->glyphs[index].imageWidth ) ) ) {
+		g = Text_FallbackGlyph( font, index );
+		if ( g ) {
+			return g;
+		}
+	}
 	if ( index == 0 || index >= GLYPHS_PER_FONT ) {
 		return &font->glyphs[(int)'.'];
 	}
@@ -788,3 +897,85 @@ void Text_Paint_AutoWrapped( float x, float y, const fontInfo_t *font, float sca
 	}
 }
 
+
+/*
+=================
+WZ_T
+
+Warpzone: our own UI text in the player's language (Fluent catalogs, i18n/<lang>.ftl,
+looked up by the engine). english is used when the language lacks the key, or when the
+translation's printf conversions differ (callers va() the result).
+=================
+*/
+#define WZ_T_SLOTS	512
+
+typedef struct {
+	char	key[48];
+	char	text[240];
+	char	used;
+	char	found;
+} wzText_t;
+
+static wzText_t	wzTexts[WZ_T_SLOTS];
+static char		wzTextLang[16];
+static int		wzTextChecked;
+
+static qboolean WZ_T_FormatsMatch( const char *a, const char *b ) {
+	for ( ;; ) {
+		while ( *a && *a != '%' ) a++;
+		while ( *b && *b != '%' ) b++;
+		if ( !*a || !*b ) {
+			return !*a && !*b;
+		}
+		a++; b++;
+		while ( *a && strchr( "0123456789.-+ #", *a ) ) a++;
+		while ( *b && strchr( "0123456789.-+ #", *b ) ) b++;
+		if ( *a != *b ) {
+			return qfalse;
+		}
+		if ( *a ) {
+			a++; b++;
+		}
+	}
+}
+
+void WZ_T_Reset( void ) {
+	memset( wzTexts, 0, sizeof( wzTexts ) );
+}
+
+const char *WZ_T( const char *key, const char *english ) {
+	unsigned	h = 5381;
+	const char	*p;
+	int			i, now;
+	wzText_t	*t;
+
+	if ( !key || !*key ) {
+		return english;
+	}
+	now = trap_Milliseconds();
+	if ( !wzTextChecked || now - wzTextChecked > 500 || now < wzTextChecked ) {
+		char lang[16];
+		wzTextChecked = now ? now : 1;
+		trap_Cvar_VariableStringBuffer( "wz_lang", lang, sizeof( lang ) );
+		if ( strcmp( lang, wzTextLang ) ) {
+			Q_strncpyz( wzTextLang, lang, sizeof( wzTextLang ) );
+			WZ_T_Reset();
+		}
+	}
+	for ( p = key; *p; p++ ) {
+		h = h * 33 + (unsigned char)*p;
+	}
+	for ( i = 0; i < WZ_T_SLOTS; i++ ) {
+		t = &wzTexts[( h + i ) & ( WZ_T_SLOTS - 1 )];
+		if ( !t->used ) {
+			t->used = 1;
+			Q_strncpyz( t->key, key, sizeof( t->key ) );
+			t->found = trap_WZ_Text( key, t->text, sizeof( t->text ) ) && t->text[0];
+			return t->found && WZ_T_FormatsMatch( t->text, english ) ? t->text : english;
+		}
+		if ( !strcmp( t->key, key ) ) {
+			return t->found && WZ_T_FormatsMatch( t->text, english ) ? t->text : english;
+		}
+	}
+	return english;
+}

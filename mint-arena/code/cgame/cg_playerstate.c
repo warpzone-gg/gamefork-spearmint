@@ -367,6 +367,7 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
 	reward = qfalse;
 	if (ps->persistant[PERS_CAPTURES] != ops->persistant[PERS_CAPTURES]) {
 		pushReward(cgs.media.captureAwardSound, cgs.media.medalCapture, ps->persistant[PERS_CAPTURES]);
+		CG_WzReward( cg.cur_localPlayerNum, "flag-runner" );
 		reward = qtrue;
 		//Com_Printf("capture\n");
 	}
@@ -381,6 +382,7 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
 		sfx = cgs.media.impressiveSound;
 #endif
 		pushReward(sfx, cgs.media.medalImpressive, ps->persistant[PERS_IMPRESSIVE_COUNT]);
+		CG_WzReward( cg.cur_localPlayerNum, "impressive" );
 		reward = qtrue;
 		//Com_Printf("impressive\n");
 	}
@@ -395,6 +397,7 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
 		sfx = cgs.media.excellentSound;
 #endif
 		pushReward(sfx, cgs.media.medalExcellent, ps->persistant[PERS_EXCELLENT_COUNT]);
+		CG_WzReward( cg.cur_localPlayerNum, "excellent" );
 		reward = qtrue;
 		//Com_Printf("excellent\n");
 	}
@@ -409,6 +412,7 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
 		sfx = cgs.media.humiliationSound;
 #endif
 		pushReward(sfx, cgs.media.medalGauntlet, ps->persistant[PERS_GAUNTLET_FRAG_COUNT]);
+		CG_WzReward( cg.cur_localPlayerNum, "humiliation" );
 		reward = qtrue;
 		//Com_Printf("gauntlet frag\n");
 	}

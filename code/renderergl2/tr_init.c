@@ -243,6 +243,7 @@ cvar_t	*r_marksOnTriangleMeshes;
 cvar_t	*r_marksOnBrushModels;
 
 cvar_t	*r_vaoCache;
+cvar_t	*r_vboStream;
 
 cvar_t	*r_aviMotionJpegQuality;
 cvar_t	*r_screenshotJpegQuality;
@@ -1522,6 +1523,8 @@ void R_Register( void )
 #else
 	r_vaoCache = ri.Cvar_Get("r_vaoCache", "1", CVAR_ARCHIVE);
 #endif
+	// Warpzone: dynamic geometry through a ring buffer (GL 3 / GLES 3) instead of orphaning
+	r_vboStream = ri.Cvar_Get("r_vboStream", "1", CVAR_ARCHIVE | CVAR_LATCH);
 
 	r_aviMotionJpegQuality = ri.Cvar_Get("r_aviMotionJpegQuality", "90", CVAR_ARCHIVE);
 	r_screenshotJpegQuality = ri.Cvar_Get("r_screenshotJpegQuality", "90", CVAR_ARCHIVE);

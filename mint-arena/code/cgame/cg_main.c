@@ -45,9 +45,12 @@ int blueTeamNameModificationCount = -1;
 #endif
 
 void CG_Init( connstate_t state, int maxSplitView, int playVideo );
-void CG_Ingame_Init( int serverMessageNum, int serverCommandSequence, int maxSplitView, int playerNum0, int playerNum1, int playerNum2, int playerNum3 );
+void CG_Ingame_Init( int serverMessageNum, int serverCommandSequence, int maxSplitView, int packed0, int packed1, int packed2 );
 void CG_Shutdown( void );
 void CG_Refresh( int serverTime, stereoFrame_t stereoView, qboolean demoPlayback, connstate_t state, int realTime );
+// Warpzone: q3_ui ui_wzpad.c
+void UI_WzPadFrame( void );
+qboolean UI_WzPadTakeOver( int localPlayerNum );
 static char *CG_VoIPString( int localPlayerNum );
 static int CG_MousePosition( int localPlayerNum );
 static void CG_SetMousePosition( int localPlayerNum, int x, int y );
@@ -73,7 +76,7 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, i
 		CG_Init( arg0, arg1, arg2 );
 		return 0;
 	case CG_INGAME_INIT:
-		CG_Ingame_Init( arg0, arg1, arg2, arg3, arg4, arg5, arg6 );
+		CG_Ingame_Init( arg0, arg1, arg2, arg3, arg4, arg5 );
 		return 0;
 	case CG_SHUTDOWN:
 		UI_Shutdown();
@@ -209,6 +212,7 @@ vmCvar_t	cg_fov;
 vmCvar_t	cg_zoomFov;
 vmCvar_t	cg_weaponFov;
 vmCvar_t	cg_splitviewVertical;
+vmCvar_t	cg_splitviewLayout;
 vmCvar_t	cg_splitviewThirdEqual;
 vmCvar_t	cg_splitviewTextScale;
 vmCvar_t	cg_hudTextScale;
@@ -421,8 +425,9 @@ static cvarTable_t cgameCvarTable[] = {
 	{ &cg_tracerWidth, "cg_tracerwidth", "1", CVAR_CHEAT, RANGE_ALL },
 	{ &cg_tracerLength, "cg_tracerlength", "100", CVAR_CHEAT, RANGE_ALL },
 	{ &cg_splitviewVertical, "cg_splitviewVertical", "0", CVAR_ARCHIVE, RANGE_BOOL },
+	{ &cg_splitviewLayout, "cg_splitviewLayout", "0", CVAR_ARCHIVE, RANGE_INT( 0, 2 ) },
 	{ &cg_splitviewThirdEqual, "cg_splitviewThirdEqual", "1", CVAR_ARCHIVE, RANGE_BOOL },
-	{ &cg_splitviewTextScale, "cg_splitviewTextScale", "2", CVAR_ARCHIVE, RANGE_FLOAT( 0.1, 5 ) },
+	{ &cg_splitviewTextScale, "cg_splitviewTextScale", "0", CVAR_ARCHIVE, RANGE_FLOAT( 0, 5 ) },
 	{ &cg_hudTextScale, "cg_hudTextScale", "1", CVAR_ARCHIVE, RANGE_FLOAT( 0.1, 5 ) },
 #ifndef MISSIONPACK_HUD
 	{ &cg_teamChatTime, "cg_teamChatTime", "3000", CVAR_ARCHIVE, RANGE_ALL },
@@ -599,16 +604,35 @@ CG_RegisterUserCvars
 =================
 */
 void CG_RegisterUserCvars( void ) {
-	int				userInfo[MAX_SPLITVIEW] = { CVAR_USERINFO, CVAR_USERINFO2, CVAR_USERINFO3, CVAR_USERINFO4 };
-	char			*modelNames[MAX_SPLITVIEW] = { DEFAULT_MODEL, DEFAULT_MODEL2, DEFAULT_MODEL3, DEFAULT_MODEL4 };
-	char			*headModelNames[MAX_SPLITVIEW] = { DEFAULT_HEAD, DEFAULT_HEAD2, DEFAULT_HEAD3, DEFAULT_HEAD4 };
-	char			*teamModelNames[MAX_SPLITVIEW] = { DEFAULT_TEAM_MODEL, DEFAULT_TEAM_MODEL2, DEFAULT_TEAM_MODEL3, DEFAULT_TEAM_MODEL4 };
-	char			*teamHeadModelNames[MAX_SPLITVIEW] = { DEFAULT_TEAM_HEAD, DEFAULT_TEAM_HEAD2, DEFAULT_TEAM_HEAD3, DEFAULT_TEAM_HEAD4 };
+	// Warpzone: 12 local players; default models from whatever data is installed
+	// (Quake III Arena or OpenArena, which share only a few model names)
+	static const char *q3Models[MAX_SPLITVIEW] = { "sarge", "grunt", "major", "visor", "doom", "keel",
+		"klesk", "anarki", "mynx", "orbb", "ranger", "slash" };
+	static const char *oaModels[MAX_SPLITVIEW] = { "sarge", "major", "sergei", "skelebot", "angelyss", "tony",
+		"merman", "penguin", "ayumi", "gargoyle", "kyonshi", "liz" };
+	int				userInfo[MAX_SPLITVIEW];
+	const char		*modelNames[MAX_SPLITVIEW];
+	const char		*headModelNames[MAX_SPLITVIEW];
+	const char		*teamModelNames[MAX_SPLITVIEW];
+	const char		*teamHeadModelNames[MAX_SPLITVIEW];
+	const char		**models;
 	char			*name;
 	userCvarTable_t	*uservar;
 	vmCvar_t		*vmcvar;
 	int				i, j;
 	int				cvarFlags;
+
+	models = ( trap_FS_FOpenFile( "models/players/grunt/animation.cfg", NULL, FS_READ ) > 0 ) ? q3Models : oaModels;
+	for ( i = 0; i < MAX_SPLITVIEW; i++ ) {
+		userInfo[i] = CVAR_USERINFO_FOR( i );
+		modelNames[i] = headModelNames[i] = models[i];
+#ifdef MISSIONPACK
+		teamModelNames[i] = ( i & 1 ) ? DEFAULT_TEAM_MODEL2 : DEFAULT_TEAM_MODEL;
+		teamHeadModelNames[i] = ( i & 1 ) ? DEFAULT_TEAM_HEAD2 : DEFAULT_TEAM_HEAD;
+#else
+		teamModelNames[i] = teamHeadModelNames[i] = models[i];
+#endif
+	}
 
 	for ( i = 0, uservar = userCvarTable ; i < userCvarTableSize ; i++, uservar++ ) {
 		for ( j = 0; j < CG_MaxSplitView(); j++ ) {
@@ -876,10 +900,15 @@ void CG_AddNotifyText( int realTime, qboolean restoredText ) {
 	}
 
 	// [player #] perfix for text that only shows up in notify area for one local player
-	if ( !Q_strncmp( buffer, "[player ", 8 ) && buffer[8] >= '1' && buffer[8] < '1'+MAX_SPLITVIEW && buffer[9] == ']' ) {
+	if ( !Q_strncmp( buffer, "[player ", 8 ) && buffer[8] >= '1' && buffer[8] <= '9' && buffer[9] == ']' ) {
 		localPlayerBits = 1 << ( buffer[8] - '1' );
 
 		buffer += 10;
+	} else if ( !Q_strncmp( buffer, "[player 1", 9 ) && buffer[9] >= '0' && buffer[9] <= '9' && buffer[10] == ']'
+		&& 10 + ( buffer[9] - '0' ) <= MAX_SPLITVIEW ) { // Warpzone: players 10-12
+		localPlayerBits = 1 << ( 9 + ( buffer[9] - '0' ) );
+
+		buffer += 11;
 	} else {
 		localPlayerBits = ~0;
 	}
@@ -2653,6 +2682,285 @@ void CG_SetConnectionState( connstate_t state ) {
 
 /*
 =================
+CG_WzDefaultPadBinds
+
+Warpzone: every local player's controller gets a modern twin-stick layout,
+once (and again when the layout version goes up); keys the player bound
+themselves are left alone.
+=================
+*/
+#define WZ_PADBINDS_VERSION 1
+static void CG_WzDefaultPadBinds( void ) {
+	static const struct { int key; const char *cmd; } padBinds[] = {
+		{ K_JOY_LEFTSTICK_UP,		"+forward" },
+		{ K_JOY_LEFTSTICK_DOWN,		"+back" },
+		{ K_JOY_LEFTSTICK_LEFT,		"+moveleft" },
+		{ K_JOY_LEFTSTICK_RIGHT,	"+moveright" },
+		{ K_JOY_RIGHTSTICK_UP,		"+lookup" },
+		{ K_JOY_RIGHTSTICK_DOWN,	"+lookdown" },
+		{ K_JOY_RIGHTSTICK_LEFT,	"+left" },
+		{ K_JOY_RIGHTSTICK_RIGHT,	"+right" },
+		{ K_JOY_RIGHTTRIGGER,		"+attack" },
+		{ K_JOY_LEFTTRIGGER,		"+zoom" },
+		{ K_JOY_A,					"+moveup" },
+		{ K_JOY_B,					"+movedown" },
+		{ K_JOY_X,					"+button2" },
+		{ K_JOY_Y,					"weapnext" },
+		{ K_JOY_RIGHTSHOULDER,		"weapnext" },
+		{ K_JOY_LEFTSHOULDER,		"weapprev" },
+		{ K_JOY_DPAD_UP,			"weapnext" },
+		{ K_JOY_DPAD_DOWN,			"weapprev" },
+		{ K_JOY_DPAD_LEFT,			"+button3" },
+		{ K_JOY_LEFTSTICK,			"+speed" },
+		{ K_JOY_BACK,				"+scores" },
+		{ K_JOY_START,				"togglemenu" },
+	};
+	char buf[MAX_STRING_CHARS];
+	int i, j, key;
+
+	trap_Cvar_VariableStringBuffer( "cg_wzPadBinds", buf, sizeof( buf ) );
+	if ( atoi( buf ) >= WZ_PADBINDS_VERSION ) {
+		return;
+	}
+
+	for ( i = 0; i < CG_MaxSplitView(); i++ ) {
+		for ( j = 0; j < ARRAY_LEN( padBinds ); j++ ) {
+			key = Key_JoyForPlayer( padBinds[j].key, i );
+			trap_Key_GetBindingBuf( key, buf, sizeof( buf ) );
+			if ( buf[0] ) {
+				continue;
+			}
+			if ( !Q_stricmp( padBinds[j].cmd, "togglemenu" ) ) {
+				trap_Key_SetBinding( key, padBinds[j].cmd );
+			} else {
+				trap_Key_SetBinding( key, Com_LocalPlayerCvarName( i, padBinds[j].cmd ) );
+			}
+		}
+	}
+
+	trap_Cvar_Register( NULL, "cg_wzPadBinds", "0", CVAR_ARCHIVE );
+	trap_Cvar_Set( "cg_wzPadBinds", va( "%d", WZ_PADBINDS_VERSION ) );
+}
+
+/*
+=================
+Warpzone match events and achievements
+
+What this machine sees of a match goes to the engine (CG_WZ_EVENT): the start,
+the players, every frag and the final scoreboard make the replay; the local
+players' deeds unlock achievements on their seat's account (the engine knows
+the accounts; guests earn nothing). Nothing while a demo plays.
+=================
+*/
+static struct {
+	qboolean	started;
+	qboolean	ended;
+	int			deaths[MAX_SPLITVIEW];
+	int			streak[MAX_SPLITVIEW];
+	char		toast[MAX_SPLITVIEW][128];	// shown a moment later, after "You fragged ..."
+	int			toastTime[MAX_SPLITVIEW];
+} wzm;
+
+static const char *CG_WzAchName( const char *id ) {
+	if ( !Q_stricmp( id, "first-blood" ) ) return WZ_T( "q3-ach-first-blood", "First Frag" );
+	if ( !Q_stricmp( id, "humiliation" ) ) return WZ_T( "q3-ach-humiliation", "Humiliation" );
+	if ( !Q_stricmp( id, "impressive" ) ) return WZ_T( "q3-ach-impressive", "Impressive" );
+	if ( !Q_stricmp( id, "excellent" ) ) return WZ_T( "q3-ach-excellent", "Excellent" );
+	if ( !Q_stricmp( id, "telefrag" ) ) return WZ_T( "q3-ach-telefrag", "Wrong Place, Wrong Time" );
+	if ( !Q_stricmp( id, "rampage" ) ) return WZ_T( "q3-ach-rampage", "Rampage" );
+	if ( !Q_stricmp( id, "champion" ) ) return WZ_T( "q3-ach-champion", "Champion" );
+	if ( !Q_stricmp( id, "flawless" ) ) return WZ_T( "q3-ach-flawless", "Flawless" );
+	if ( !Q_stricmp( id, "flag-runner" ) ) return WZ_T( "q3-ach-flag-runner", "Flag Runner" );
+	if ( !Q_stricmp( id, "nightmare" ) ) return WZ_T( "q3-ach-nightmare", "Nightmare Slayer" );
+	if ( !Q_stricmp( id, "full-couch" ) ) return WZ_T( "q3-ach-full-couch", "Full Couch" );
+	if ( !Q_stricmp( id, "twelve" ) ) return WZ_T( "q3-ach-twelve", "Twelve on One Screen" );
+	if ( !Q_stricmp( id, "out-there" ) ) return WZ_T( "q3-ach-out-there", "Out There" );
+	return id;
+}
+
+static void CG_WzAchieve( int localPlayerNum, const char *id ) {
+	if ( cg.demoPlayback || localPlayerNum < 0 ) {
+		return;
+	}
+	if ( trap_WZ_Event( localPlayerNum, "ach", id ) == 1 && localPlayerNum < MAX_SPLITVIEW ) {
+		Com_sprintf( wzm.toast[localPlayerNum], sizeof( wzm.toast[0] ), "%s\n%s", WZ_T( "q3-ach-earned", "ACHIEVEMENT" ), CG_WzAchName( id ) );
+		wzm.toastTime[localPlayerNum] = cg.time + 1500;
+	}
+}
+
+// the local player (0..) who is this client, -1 for another machine's or a bot
+static int CG_WzLocalOf( int playerNum ) {
+	int i;
+
+	if ( !cg.snap || playerNum < 0 ) {
+		return -1;
+	}
+	for ( i = 0; i < CG_MaxSplitView(); i++ ) {
+		if ( cg.snap->playerNums[i] == playerNum ) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void CG_WzPlayerInfo( int playerNum ) {
+	playerInfo_t *pi = &cgs.playerinfo[playerNum];
+
+	if ( !wzm.started || cg.demoPlayback || !pi->infoValid ) {
+		return;
+	}
+	trap_WZ_Event( -1, "player", va( "%d %d %d %d %s", playerNum, pi->team, pi->botSkill, CG_WzLocalOf( playerNum ), pi->name ) );
+}
+
+void CG_WzObituary( int target, int attacker, int mod ) {
+	int lp, i;
+
+	if ( !wzm.started || cg.demoPlayback ) {
+		return;
+	}
+	trap_WZ_Event( -1, "frag", va( "%d %d %d", attacker, target, mod ) );
+	if ( wzm.ended ) {
+		return;
+	}
+	lp = CG_WzLocalOf( target );
+	if ( lp >= 0 ) {
+		wzm.deaths[lp]++;
+		wzm.streak[lp] = 0;
+	}
+	lp = CG_WzLocalOf( attacker );
+	if ( lp < 0 || attacker == target || target < 0 || target >= MAX_CLIENTS ) {
+		return;
+	}
+	if ( cgs.gametype >= GT_TEAM && cgs.playerinfo[attacker].team == cgs.playerinfo[target].team ) {
+		return;	// a team mate
+	}
+	wzm.streak[lp]++;
+	CG_WzAchieve( lp, "first-blood" );
+	if ( mod == MOD_TELEFRAG ) {
+		CG_WzAchieve( lp, "telefrag" );
+	}
+	if ( wzm.streak[lp] >= 5 ) {
+		CG_WzAchieve( lp, "rampage" );
+	}
+	if ( cgs.playerinfo[target].botSkill >= 5 ) {
+		CG_WzAchieve( lp, "nightmare" );
+	}
+	(void)i;
+}
+
+void CG_WzReward( int localPlayerNum, const char *what ) {
+	if ( !wzm.ended ) {
+		CG_WzAchieve( localPlayerNum, what );
+	}
+}
+
+void CG_WzMapRestart( void ) {
+	if ( !wzm.started || cg.demoPlayback ) {
+		return;
+	}
+	memset( wzm.deaths, 0, sizeof( wzm.deaths ) );
+	memset( wzm.streak, 0, sizeof( wzm.streak ) );
+	wzm.ended = qfalse;
+	trap_WZ_Event( -1, "restart", "" );
+}
+
+// the final scoreboard (again whenever it comes during the intermission)
+void CG_WzScores( void ) {
+	int i, place, won;
+	score_t *sc;
+
+	if ( !wzm.started || !wzm.ended || cg.demoPlayback ) {
+		return;
+	}
+	for ( i = 0; i < cg.numScores; i++ ) {
+		sc = &cg.scores[i];
+		if ( cgs.gametype >= GT_TEAM ) {
+			won = ( sc->team == TEAM_RED && cgs.scores1 >= cgs.scores2 ) || ( sc->team == TEAM_BLUE && cgs.scores2 >= cgs.scores1 );
+			place = won ? 1 : 2;
+		} else {
+			place = i + 1;
+		}
+		trap_WZ_Event( -1, "result", va( "%d %d %d %d %d %d %d %d %d %d %d", sc->playerNum, sc->score, place, sc->accuracy,
+			sc->impressiveCount, sc->excellentCount, sc->guantletCount, sc->defendCount, sc->assistCount, sc->captures, sc->perfect ) );
+	}
+}
+
+static void CG_WzMatchEnd( void ) {
+	int		i, lp, n = 0, online, playerNum, rank;
+	qboolean won;
+
+	wzm.ended = qtrue;
+	CG_WzScores();
+	online = trap_WZ_Event( -1, "end", "" );
+	for ( lp = 0; lp < CG_MaxSplitView(); lp++ ) {
+		if ( cg.snap->playerNums[lp] != -1 ) {
+			n++;
+		}
+	}
+	for ( lp = 0; lp < CG_MaxSplitView(); lp++ ) {
+		playerNum = cg.snap->playerNums[lp];
+		if ( playerNum == -1 || cgs.playerinfo[playerNum].team == TEAM_SPECTATOR ) {
+			continue;
+		}
+		if ( cgs.gametype >= GT_TEAM ) {
+			i = cgs.playerinfo[playerNum].team;
+			won = ( i == TEAM_RED && cgs.scores1 > cgs.scores2 ) || ( i == TEAM_BLUE && cgs.scores2 > cgs.scores1 );
+		} else {
+			rank = cg.snap->pss[lp].persistant[PERS_RANK];
+			won = rank == 0 && cg.numScores > 1;
+		}
+		if ( won ) {
+			CG_WzAchieve( lp, "champion" );
+			if ( !wzm.deaths[lp] ) {
+				CG_WzAchieve( lp, "flawless" );
+			}
+		}
+		if ( n >= 4 ) {
+			CG_WzAchieve( lp, "full-couch" );
+		}
+		if ( n >= 12 ) {
+			CG_WzAchieve( lp, "twelve" );
+		}
+		if ( online ) {
+			CG_WzAchieve( lp, "out-there" );
+		}
+	}
+}
+
+// every snapshot: the match starts (this map) or reaches its intermission
+void CG_WzMatchFrame( void ) {
+	int i;
+
+	if ( cg.demoPlayback || !cg.snap ) {
+		return;
+	}
+	if ( !wzm.started ) {
+		memset( &wzm, 0, sizeof( wzm ) );
+		wzm.started = qtrue;
+		trap_WZ_Event( -1, "start", va( "%s %d", cgs.mapname, cgs.gametype ) );
+		for ( i = 0; i < MAX_CLIENTS; i++ ) {
+			CG_WzPlayerInfo( i );
+		}
+	}
+	for ( i = 0; i < CG_MaxSplitView(); i++ ) {
+		if ( wzm.toast[i][0] && cg.time >= wzm.toastTime[i] ) {
+			CG_CenterPrint( i, wzm.toast[i], SCREEN_HEIGHT * 0.22, 0.5 );
+			wzm.toast[i][0] = '\0';
+		}
+	}
+	if ( wzm.ended ) {
+		return;
+	}
+	for ( i = 0; i < CG_MaxSplitView(); i++ ) {
+		if ( cg.snap->playerNums[i] != -1 && cg.snap->pss[i].pm_type == PM_INTERMISSION ) {
+			CG_WzMatchEnd();
+			return;
+		}
+	}
+}
+
+/*
+=================
 CG_Init
 
 Called after every cgame load, such as main menu, level change, or subsystem restart
@@ -2669,6 +2977,15 @@ void CG_Init( connstate_t state, int maxSplitView, int playVideo ) {
 	CG_RegisterCvars();
 
 	CG_InitConsoleCommands();
+
+	// Warpzone: fallback font pages and translations are per renderer/language
+	Text_FallbackReset();
+	WZ_T_Reset();
+
+	if ( !cg_dedicated.integer ) {
+		CG_WzDefaultPadBinds();
+	}
+	memset( &wzm, 0, sizeof( wzm ) );
 
 	// load a few needed things before we do any screen updates
 	cgs.media.whiteShader		= trap_R_RegisterShader( "white" );
@@ -2708,18 +3025,22 @@ Called after every level change or subsystem restart
 Will perform callbacks to make the loading info screen update.
 =================
 */
-void CG_Ingame_Init( int serverMessageNum, int serverCommandSequence, int maxSplitView, int playerNum0, int playerNum1, int playerNum2, int playerNum3 ) {
+void CG_Ingame_Init( int serverMessageNum, int serverCommandSequence, int maxSplitView, int packed0, int packed1, int packed2 ) {
 	int	playerNums[MAX_SPLITVIEW];
+	int	packed[3];
 	const char	*s;
 	int			i;
 
 	cgs.maxSplitView = Com_Clamp(1, MAX_SPLITVIEW, maxSplitView);
 	cg.numViewports = 1;
 
-	playerNums[0] = playerNum0;
-	playerNums[1] = playerNum1;
-	playerNums[2] = playerNum2;
-	playerNums[3] = playerNum3;
+	// Warpzone: four player numbers per int, one byte each (playerNum + 1, 0 = none)
+	packed[0] = packed0;
+	packed[1] = packed1;
+	packed[2] = packed2;
+	for ( i = 0; i < MAX_SPLITVIEW; i++ ) {
+		playerNums[i] = ( ( packed[i / 4] >> ( 8 * ( i % 4 ) ) ) & 0xff ) - 1;
+	}
 
 	for (i = 0; i < CG_MaxSplitView(); i++) {
 		// clear team preference if was previously set (only want it used for one game)
@@ -2901,6 +3222,11 @@ void CG_Refresh( int serverTime, stereoFrame_t stereoView, qboolean demoPlayback
 		// if disconnected, bring up the menu
 		trap_S_StopAllSounds();
 		UI_SetActiveMenu( UIMENU_MAIN );
+	}
+
+	// Warpzone: controllers that drop out pause the match, bots fill in
+	if ( state == CA_ACTIVE ) {
+		UI_WzPadFrame();
 	}
 
 	if ( state >= CA_LOADING && state != CA_CINEMATIC && !UI_IsFullscreen() ) {
@@ -3095,7 +3421,7 @@ void CG_DistributeKeyEvent( int key, qboolean down, unsigned time, connstate_t s
 
 	// keys can still be used for bound actions
 	if ( ( key < 128 || key == K_MOUSE1
-		|| key == K_JOY_A || key == K_2JOY_A || key == K_3JOY_A || key == K_4JOY_A ) &&
+		|| Key_JoyBase( key ) == K_JOY_A ) &&
 		( trap_GetDemoState() == DS_PLAYBACK || state == CA_CINEMATIC ) && keyCatcher == 0 ) {
 
 		if ( cg_cameraMode.integer == 0 ) {
@@ -3421,6 +3747,19 @@ void CG_JoystickButtonEvent( int localPlayerNum, int button, qboolean down, unsi
 
 	if ( down ) {
 		CG_JoystickEvent( localPlayerNum, &joyevent );
+	}
+
+	// Warpzone: START on a controller whose player is not in the game drops them in
+	if ( down && key != -1 && Key_JoyBase( key ) == K_JOY_START && localPlayerNum > 0
+		&& state == CA_ACTIVE && cg.connected && trap_GetDemoState() != DS_PLAYBACK
+		&& cg.localPlayers[localPlayerNum].playerNum == -1 && !( Key_GetCatcher() & ( KEYCATCH_UI | KEYCATCH_CONSOLE ) ) ) {
+		// a seat waiting for a controller (or played by a bot) is taken over first
+		if ( UI_WzPadTakeOver( localPlayerNum ) ) {
+			return;
+		}
+		// EXEC_NOW: does not wait behind a script's 'wait'
+		trap_Cmd_ExecuteText( EXEC_NOW, va( "%s\n", Com_LocalPlayerCvarName( localPlayerNum, "dropin" ) ) );
+		return;
 	}
 
 	if ( key != -1 ) {

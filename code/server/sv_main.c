@@ -211,8 +211,8 @@ void QDECL SV_SendServerCommand(client_t *cl, int localPlayerNum, const char *fm
 	Q_vsnprintf ((char *)message, sizeof(message), fmt,argptr);
 	va_end (argptr);
 
-	// reserve 4 bytes for splitscreen prefix: "lc%d "
-	if ( strlen ((char *)message) >= sizeof( ((client_t*)NULL)->reliableCommands[0] ) - 4 ) {
+	// reserve 5 bytes for splitscreen prefix: "lc%d " (Warpzone: up to lc11)
+	if ( strlen ((char *)message) >= sizeof( ((client_t*)NULL)->reliableCommands[0] ) - 5 ) {
 		Com_Printf( S_COLOR_YELLOW "WARNING: Dropped long reliable command for client %d: %s\n", (int)( cl - svs.clients ), message );
 		return;
 	}
@@ -877,9 +877,10 @@ static void SV_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 
 	if (!Q_strncmp("connect", (char *) &msg->data[4], 7)) {
 		Huff_Decompress(msg, 12);
+		s = MSG_ReadBigStringLine( msg );
+	} else {
+		s = MSG_ReadStringLine( msg );
 	}
-
-	s = MSG_ReadStringLine( msg );
 	Cmd_TokenizeString( s );
 
 	c = Cmd_Argv(0);
@@ -1206,7 +1207,7 @@ void SV_Frame( int msec ) {
 		cvar_modifiedFlags &= ~CVAR_SYSTEMINFO;
 	}
 
-	if ( com_speeds->integer ) {
+	if ( com_speeds->integer || com_frameStats->integer > 0 ) {
 		startTime = Sys_Milliseconds ();
 	} else {
 		startTime = 0;	// quite a compiler warning
@@ -1227,7 +1228,7 @@ void SV_Frame( int msec ) {
 		VM_Call (gvm, GAME_RUN_FRAME, sv.time);
 	}
 
-	if ( com_speeds->integer ) {
+	if ( com_speeds->integer || com_frameStats->integer > 0 ) {
 		time_game = Sys_Milliseconds () - startTime;
 	}
 
@@ -1375,4 +1376,64 @@ int SV_SendQueuedPackets()
 	}
 
 	return timeVal;
+}
+
+/*
+==================
+SV_WarpzonePeerLeft
+
+A guest machine left the Warpzone room: drop its players at once instead of
+waiting for the timeout.
+==================
+*/
+void SV_WarpzonePeerLeft( netadr_t from ) {
+	int			i;
+	client_t	*cl;
+
+	if ( !com_sv_running || !com_sv_running->integer || !svs.clients ) {
+		return;
+	}
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+		if ( cl->state >= CS_CONNECTED && NET_CompareAdr( cl->netchan.remoteAddress, from ) ) {
+			SV_DropClient( cl, "left the Warpzone room" );
+		}
+	}
+}
+
+/*
+==================
+SV_WarpzoneSpectator
+
+The machine at this address watches through Warpzone: its players are put in
+as spectators ("wzspec" in their userinfo) and never take a seat.
+==================
+*/
+qboolean SV_WarpzoneSpectator( netadr_t from ) {
+	return from.type == NA_WARPZONE && NET_WZ_IsSpectator( from );
+}
+
+/*
+==================
+SV_WarpzonePlayer
+
+For ranked results: the address of the machine a player plays on and whether
+it is that machine's first local player. qfalse for free slots and bots.
+==================
+*/
+qboolean SV_WarpzonePlayer( int playerNum, netadr_t *adr, qboolean *first ) {
+	player_t	*player;
+	client_t	*cl;
+
+	if ( !com_sv_running || !com_sv_running->integer || !svs.players
+		|| playerNum < 0 || playerNum >= sv_maxclients->integer ) {
+		return qfalse;
+	}
+	player = &svs.players[playerNum];
+	cl = player->client;
+	if ( !player->inUse || !cl || cl->state < CS_CONNECTED || cl->netchan.remoteAddress.type == NA_BOT ) {
+		return qfalse;
+	}
+	*adr = cl->netchan.remoteAddress;
+	*first = ( cl->localPlayers[0] == player );
+	return qtrue;
 }

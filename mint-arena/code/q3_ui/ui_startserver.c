@@ -338,6 +338,21 @@ static void StartServer_GametypeEvent( void* ptr, int event ) {
 
 /*
 =================
+StartServer_MenuKey
+
+Warpzone: START on a controller goes on to the match settings.
+=================
+*/
+static sfxHandle_t StartServer_MenuKey( int key ) {
+	if ( Key_JoyBase( key ) == K_JOY_START ) {
+		UI_ServerOptionsMenu( s_startserver.multiplayer );
+		return menu_in_sound;
+	}
+	return Menu_DefaultKey( &s_startserver.menu, key );
+}
+
+/*
+=================
 StartServer_MenuEvent
 =================
 */
@@ -456,6 +471,8 @@ static void StartServer_MenuInit( qboolean multiplayer ) {
 
 	s_startserver.menu.wrapAround = qtrue;
 	s_startserver.menu.fullscreen = qtrue;
+	s_startserver.menu.key = StartServer_MenuKey;
+	s_startserver.menu.wzStartHint = WZ_T( "q3-hint-next", "next" );
 
 	s_startserver.banner.generic.type  = MTYPE_BTEXT;
 	s_startserver.banner.generic.x	   = 320;
@@ -676,8 +693,25 @@ void StartServer_Cache( void )
 UI_StartServerMenu
 =================
 */
+// Warpzone: local players picked on the join screen (bit per local player), 0 = by controller count
+static int s_wzJoinedMask;
+
 void UI_StartServerMenu( qboolean multiplayer ) {
+	s_wzJoinedMask = 0;
 	StartServer_MenuInit(multiplayer);
+	UI_PushMenu( &s_startserver.menu );
+}
+
+/*
+=================
+UI_WzStartServerMenu
+
+Warpzone: a local match for the players who joined on the join screen.
+=================
+*/
+void UI_WzStartServerMenu( int joinedMask ) {
+	StartServer_MenuInit( qfalse );
+	s_wzJoinedMask = joinedMask | 1;
 	UI_PushMenu( &s_startserver.menu );
 }
 
@@ -696,6 +730,8 @@ SERVER OPTIONS MENU *****
 #define ID_GO					22
 #define ID_BACK					23
 #define ID_PLAYER_TYPE			24 // Goes up to ID_PLAYER_TYPE+PLAYER_SLOTS
+#define ID_BOTSKILL				40
+#define ID_PLAYER_SKILL			41 // Warpzone: up to ID_PLAYER_SKILL+PLAYER_SLOTS
 
 #define PLAYER_SLOTS			12
 
@@ -723,6 +759,7 @@ typedef struct {
 	menulist_s			playerType[PLAYER_SLOTS];
 	menutext_s			playerName[PLAYER_SLOTS];
 	menulist_s			playerTeam[PLAYER_SLOTS];
+	menulist_s			playerSkill[PLAYER_SLOTS];	// Warpzone: difficulty per bot seat
 
 	menubitmap_s		go;
 	menubitmap_s		next;
@@ -776,6 +813,16 @@ static const char *botSkill_list[] = {
 	NULL
 };
 
+// Warpzone: the per seat spinner, short enough for the column next to the team
+static const char *playerSkill_list[] = {
+	"*",
+	"**",
+	"***",
+	"****",
+	"*****",
+	NULL
+};
+
 
 /*
 =================
@@ -819,8 +866,10 @@ static void ServerOptions_Start( void ) {
 	int		instagib;
 	int		pure;
 	int		skill;
+	int		botSkill;
 	int		n;
 	char	buf[64];
+	char	warpBots[1024];
 
 	timelimit	 = atoi( MField_Buffer( &s_serveroptions.timelimit.field ) );
 	fraglimit	 = atoi( MField_Buffer( &s_serveroptions.fraglimit.field ) );
@@ -831,6 +880,7 @@ static void ServerOptions_Start( void ) {
 	instagib	 = s_serveroptions.instagib.curvalue;
 	pure		 = s_serveroptions.pure.curvalue;
 	skill		 = s_serveroptions.botSkill.curvalue + 1;
+	trap_Cvar_SetValue( "ui_botSkill", skill );
 
 	//set maxplayers
 	for( n = 0, maxplayers = 0; n < PLAYER_SLOTS; n++ ) {
@@ -903,7 +953,21 @@ static void ServerOptions_Start( void ) {
 #endif
 	}
 
-	trap_Cvar_SetValue( "sv_maxclients", Com_Clamp( 0, 12, maxplayers ) );
+	// Warpzone: room for every local player to drop in later with START
+	if ( !dedicated ) {
+		int humans = 0;
+		for( n = 0; n < UI_MaxSplitView(); n++ ) {
+			if( n == 0 || s_serveroptions.playerType[n].curvalue == PT_HUMAN ) {
+				humans++;
+			}
+		}
+		maxplayers += UI_MaxSplitView() - humans;
+		// hosting online (ONLINE -> HOST, or the Warpzone launcher's Host): room for guests and their players
+		if ( trap_Cvar_VariableValue( "wz_autohost" ) ) {
+			maxplayers += 24;
+		}
+	}
+	trap_Cvar_SetValue( "sv_maxclients", Com_Clamp( 0, 48, maxplayers ) );
 	if( s_serveroptions.multiplayer ) {
 		trap_Cvar_SetValue( "ui_publicServer", Com_Clamp( 0, 1, publicserver ) );
 		trap_Cvar_SetValue( "sv_public", Com_Clamp( 0, 1, publicserver ) );
@@ -938,6 +1002,7 @@ static void ServerOptions_Start( void ) {
 	}
 
 	// add bots
+	warpBots[0] = '\0';
 	trap_Cmd_ExecuteText( EXEC_APPEND, "wait 3\n" );
 	for( n = 1; n < PLAYER_SLOTS; n++ ) {
 		if( s_serveroptions.playerType[n].curvalue != PT_BOT ) {
@@ -946,17 +1011,53 @@ static void ServerOptions_Start( void ) {
 		if( s_serveroptions.botNameBuffers[n][0] == 0 ) {
 			continue;
 		}
+		// Warpzone: every bot seat has its own skill
+		botSkill = s_serveroptions.playerSkill[n].curvalue + 1;
 		if( s_serveroptions.gametype >= GT_TEAM ) {
-			Com_sprintf( buf, sizeof(buf), "addbot %s %i %s\n", s_serveroptions.botNameBuffers[n], skill,
+			Com_sprintf( buf, sizeof(buf), "addbot %s %i %s\n", s_serveroptions.botNameBuffers[n], botSkill,
 				playerTeam_list[s_serveroptions.playerTeam[n].curvalue] );
 		}
 		else {
-			Com_sprintf( buf, sizeof(buf), "addbot %s %i\n", s_serveroptions.botNameBuffers[n], skill );
+			Com_sprintf( buf, sizeof(buf), "addbot %s %i\n", s_serveroptions.botNameBuffers[n], botSkill );
 		}
 		trap_Cmd_ExecuteText( EXEC_APPEND, buf );
+		Q_strcat( warpBots, sizeof( warpBots ), va( "%s%s/%s/%d", warpBots[0] ? " " : "", s_serveroptions.botNameBuffers[n],
+			s_serveroptions.gametype >= GT_TEAM ? playerTeam_list[s_serveroptions.playerTeam[n].curvalue] : "-", botSkill ) );
+		trap_Cvar_SetValue( va( "ui_botSkill%d", n ), botSkill );
+	}
+
+	// Warpzone: warp mode starts the next match like this one
+	if ( !dedicated ) {
+		UI_WarpRemember( s_serveroptions.gametype, s_startserver.currentmapname, skill, warpBots );
 	}
 }
 
+
+/*
+=================
+ServerOptions_HumanSlots
+
+Warpzone: one human slot per connected controller (at least one, for the
+keyboard), the rest of the slots stay for bots.
+=================
+*/
+static int ServerOptions_HumanSlots( void ) {
+	int n = (int)trap_Cvar_VariableValue( "in_numControllers" );
+
+	if ( s_wzJoinedMask ) {
+		for ( n = UI_MaxSplitView(); n > 1 && !( s_wzJoinedMask & ( 1 << ( n - 1 ) ) ); n-- ) {
+		}
+		return n;
+	}
+
+	if ( n < 1 ) {
+		n = 1;
+	}
+	if ( n > UI_MaxSplitView() ) {
+		n = UI_MaxSplitView();
+	}
+	return n;
+}
 
 /*
 =================
@@ -996,6 +1097,18 @@ static void ServerOptions_InitPlayerItems( void ) {
 			if (n == 0) {
 				// human
 				s_serveroptions.playerType[n].generic.flags |= QMF_INACTIVE;
+			}
+
+			// Warpzone: every connected controller is a human
+			if ( s_wzJoinedMask ) {
+				// the players who joined on the join screen, nobody else
+				s_serveroptions.playerType[n].curvalue = ( s_wzJoinedMask & ( 1 << n ) ) ? PT_HUMAN
+					: ( n < ServerOptions_HumanSlots() ? PT_OPEN : PT_BOT );
+			} else if ( n < ServerOptions_HumanSlots() ) {
+				s_serveroptions.playerType[n].curvalue = PT_HUMAN;
+			} else if ( n >= 4 ) {
+				// beyond the original four local slots, bots by default
+				s_serveroptions.playerType[n].curvalue = s_serveroptions.multiplayer ? PT_OPEN : PT_BOT;
 			}
 		}
 	}
@@ -1079,6 +1192,15 @@ static void ServerOptions_SetPlayerItems( int playerType ) {
 		}
 	}
 
+	// Warpzone: a skill for every bot seat
+	for( n = 0; n < PLAYER_SLOTS; n++ ) {
+		if( n >= start && s_serveroptions.playerType[n].curvalue == PT_BOT ) {
+			s_serveroptions.playerSkill[n].generic.flags &= ~(QMF_INACTIVE|QMF_HIDDEN);
+		} else {
+			s_serveroptions.playerSkill[n].generic.flags |= (QMF_INACTIVE|QMF_HIDDEN);
+		}
+	}
+
 	// teams
 	if( s_serveroptions.gametype < GT_TEAM ) {
 		return;
@@ -1117,6 +1239,16 @@ static void ServerOptions_Event( void* ptr, int event ) {
 	case ID_MAXCLIENTS:
 	case ID_DEDICATED:
 		ServerOptions_SetPlayerItems(-2);
+		break;
+
+	case ID_BOTSKILL:
+		// Warpzone: the match skill sets every bot seat, which can then differ
+		if( event == QM_ACTIVATED ) {
+			int n;
+			for( n = 0; n < PLAYER_SLOTS; n++ ) {
+				s_serveroptions.playerSkill[n].curvalue = s_serveroptions.botSkill.curvalue;
+			}
+		}
 		break;
 	case ID_GO:
 		if( event != QM_ACTIVATED ) {
@@ -1158,7 +1290,18 @@ ServerOptions_StatusBar
 =================
 */
 static void ServerOptions_StatusBar( void* ptr ) {
-	switch( ((menucommon_s*)ptr)->id ) {
+	int id = ((menucommon_s*)ptr)->id;
+
+	if( id >= ID_PLAYER_SKILL && id < ID_PLAYER_SKILL + PLAYER_SLOTS ) {
+		UI_DrawString( 320, 440, va( "BOT SKILL: %s", botSkill_list[s_serveroptions.playerSkill[id - ID_PLAYER_SKILL].curvalue] ),
+			UI_CENTER|UI_SMALLFONT, colorWhite );
+		return;
+	}
+	if( id == ID_BOTSKILL ) {
+		UI_DrawString( 320, 440, "SETS EVERY BOT, THEN EACH CAN DIFFER", UI_CENTER|UI_SMALLFONT, colorWhite );
+		return;
+	}
+	switch( id ) {
 	default:
 		UI_DrawString( 320, 440, "0 = NO LIMIT", UI_CENTER|UI_SMALLFONT, colorWhite );
 		break;
@@ -1240,7 +1383,11 @@ static void ServerOptions_InitBotNames( void ) {
 		return;
 	}
 
-	count = UI_MaxSplitView();	// skip the first few slots, reserved for humans
+	// skip the first few slots, reserved for humans (Warpzone: the connected controllers, at least 4 as before)
+	count = ServerOptions_HumanSlots() > 4 || s_wzJoinedMask ? ServerOptions_HumanSlots() : 4;
+	if ( count > UI_MaxSplitView() ) {
+		count = UI_MaxSplitView();
+	}
 
 	// get info for this map
 	arenaInfo = UI_GetArenaInfoByMap( s_serveroptions.mapnamebuffer );
@@ -1426,6 +1573,21 @@ static void PlayerName_Draw( void *item ) {
 
 /*
 =================
+ServerOptions_MenuKey
+
+Warpzone: START on a controller starts the match.
+=================
+*/
+static sfxHandle_t ServerOptions_MenuKey( int key ) {
+	if ( Key_JoyBase( key ) == K_JOY_START ) {
+		ServerOptions_Start();
+		return menu_in_sound;
+	}
+	return Menu_DefaultKey( &s_serveroptions.menu, key );
+}
+
+/*
+=================
 ServerOptions_MenuInit
 =================
 */
@@ -1443,6 +1605,8 @@ static void ServerOptions_MenuInit( qboolean multiplayer ) {
 
 	s_serveroptions.menu.wrapAround = qtrue;
 	s_serveroptions.menu.fullscreen = qtrue;
+	s_serveroptions.menu.key = ServerOptions_MenuKey;
+	s_serveroptions.menu.wzStartHint = WZ_T( "q3-hint-fight", "fight" );
 
 	s_serveroptions.banner.generic.type			= MTYPE_BTEXT;
 	s_serveroptions.banner.generic.x			= 320;
@@ -1564,6 +1728,20 @@ static void ServerOptions_MenuInit( qboolean multiplayer ) {
 	s_serveroptions.botSkill.generic.y				= y;
 	s_serveroptions.botSkill.itemnames				= botSkill_list;
 	s_serveroptions.botSkill.curvalue				= 3;
+	s_serveroptions.botSkill.generic.id				= ID_BOTSKILL;
+	s_serveroptions.botSkill.generic.callback		= ServerOptions_Event;
+	s_serveroptions.botSkill.generic.statusbar		= ServerOptions_StatusBar;
+	// Warpzone: remember the last skills
+	trap_Cvar_Register( NULL, "ui_botSkill", "0", CVAR_ARCHIVE );
+	for( n = 1; n < PLAYER_SLOTS; n++ ) {
+		trap_Cvar_Register( NULL, va( "ui_botSkill%d", n ), "0", CVAR_ARCHIVE );
+	}
+	{
+		int last = (int)trap_Cvar_VariableValue( "ui_botSkill" );
+		if( last >= 1 && last <= 5 ) {
+			s_serveroptions.botSkill.curvalue = last - 1;
+		}
+	}
 
 	y += ( 2 * SMALLCHAR_HEIGHT );
 	s_serveroptions.player0.generic.type			= MTYPE_TEXT;
@@ -1608,6 +1786,18 @@ static void ServerOptions_MenuInit( qboolean multiplayer ) {
 		s_serveroptions.playerTeam[n].generic.x			= 240;
 		s_serveroptions.playerTeam[n].generic.y			= y;
 		s_serveroptions.playerTeam[n].itemnames			= playerTeam_list;
+
+		s_serveroptions.playerSkill[n].generic.type		= MTYPE_SPINCONTROL;
+		s_serveroptions.playerSkill[n].generic.flags	= QMF_SMALLFONT;
+		s_serveroptions.playerSkill[n].generic.id		= ID_PLAYER_SKILL+n;
+		s_serveroptions.playerSkill[n].generic.x		= s_serveroptions.gametype >= GT_TEAM ? 288 : 240;
+		s_serveroptions.playerSkill[n].generic.y		= y;
+		s_serveroptions.playerSkill[n].generic.statusbar = ServerOptions_StatusBar;
+		s_serveroptions.playerSkill[n].itemnames		= playerSkill_list;
+		{
+			int last = (int)trap_Cvar_VariableValue( va( "ui_botSkill%d", n ) );
+			s_serveroptions.playerSkill[n].curvalue		= ( last >= 1 && last <= 5 ) ? last - 1 : s_serveroptions.botSkill.curvalue;
+		}
 
 		y += ( SMALLCHAR_HEIGHT + 4 );
 	}
@@ -1660,6 +1850,9 @@ static void ServerOptions_MenuInit( qboolean multiplayer ) {
 		Menu_AddItem( &s_serveroptions.menu, &s_serveroptions.playerName[n] );
 		if( s_serveroptions.gametype >= GT_TEAM ) {
 			Menu_AddItem( &s_serveroptions.menu, &s_serveroptions.playerTeam[n] );
+		}
+		if( n != 0 ) {
+			Menu_AddItem( &s_serveroptions.menu, &s_serveroptions.playerSkill[n] );
 		}
 	}
 

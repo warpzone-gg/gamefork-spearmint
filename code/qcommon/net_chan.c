@@ -423,7 +423,7 @@ LOOPBACK BUFFERS FOR LOCAL PLAYER
 #define	MAX_LOOPBACK	16
 
 typedef struct {
-	byte	data[MAX_PACKETLEN];
+	byte	data[MAX_MSGLEN]; // Warpzone: was MAX_PACKETLEN; a 12-player "connect" is bigger
 	int		datalen;
 } loopmsg_t;
 
@@ -466,6 +466,11 @@ void NET_SendLoopPacket (netsrc_t sock, int length, const void *data, netadr_t t
 	loopback_t	*loop;
 
 	loop = &loopbacks[sock^1];
+
+	if ( length > (int)sizeof( loop->msgs[0].data ) ) {
+		Com_Printf( "NET_SendLoopPacket: dropped %d byte packet\n", length );
+		return;
+	}
 
 	i = loop->send & (MAX_LOOPBACK-1);
 	loop->send++;
@@ -634,6 +639,12 @@ int NET_StringToAdr( const char *s, netadr_t *a, netadrtype_t family )
 		Com_Memset (a, 0, sizeof(*a));
 		a->type = NA_LOOPBACK;
 // as NA_LOOPBACK doesn't require ports report port was given.
+		return 1;
+	}
+
+	// a peer in the Warpzone room: "wz:<peer>"
+	if ( !Q_stricmpn( s, "wz:", 3 ) && s[3] >= '0' && s[3] <= '9' ) {
+		NET_WZ_PeerToAdr( (unsigned int)strtoul( s + 3, NULL, 10 ), a );
 		return 1;
 	}
 

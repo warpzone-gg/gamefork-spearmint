@@ -159,7 +159,11 @@ const int cl_userinfoFlags[CL_MAX_SPLITVIEW] = {
 		CVAR_USERINFO3,
 #endif
 #if CL_MAX_SPLITVIEW > 3
-		CVAR_USERINFO4
+		CVAR_USERINFO4,
+#endif
+#if CL_MAX_SPLITVIEW > 4 // Warpzone: 12 local players
+		CVAR_USERINFO5, CVAR_USERINFO6, CVAR_USERINFO7, CVAR_USERINFO8,
+		CVAR_USERINFO9, CVAR_USERINFO10, CVAR_USERINFO11, CVAR_USERINFO12
 #endif
 		};
 
@@ -1817,40 +1821,13 @@ void CL_DropOut( int localPlayerNum ) {
 	CL_AddReliableCommand(va("dropout%d", localPlayerNum+1), qfalse);
 }
 
+// Warpzone: one handler for dropin, 2dropin .. 12dropin (player from the command name)
 void CL_DropIn_f( void ) {
-	CL_DropIn(0);
+	CL_DropIn( Com_LocalPlayerForCvarName( Cmd_Argv( 0 ) ) );
 }
 
 void CL_DropOut_f( void ) {
-	CL_DropOut(0);
-}
-
-void CL_2DropIn_f( void ) {
-	CL_DropIn(1);
-}
-
-void CL_2DropOut_f( void ) {
-	CL_DropOut(1);
-}
-#endif
-
-#if CL_MAX_SPLITVIEW > 2
-void CL_3DropIn_f( void ) {
-	CL_DropIn(2);
-}
-
-void CL_3DropOut_f( void ) {
-	CL_DropOut(2);
-}
-#endif
-
-#if CL_MAX_SPLITVIEW > 3
-void CL_4DropIn_f( void ) {
-	CL_DropIn(3);
-}
-
-void CL_4DropOut_f( void ) {
-	CL_DropOut(3);
+	CL_DropOut( Com_LocalPlayerForCvarName( Cmd_Argv( 0 ) ) );
 }
 #endif
 
@@ -2543,6 +2520,7 @@ void CL_CheckForResend( void ) {
 			Q_strcat( data, sizeof( data ), va( " \"%s\"", info ) );
 		}
 
+		Com_DPrintf( "connect packet: %d bytes\n", (int)strlen( data ) );
 		NET_OutOfBandData( NS_CLIENT, clc.serverAddress, (byte *) data, strlen ( data ) );
 
 		// the most current userinfo has been sent, so watch for any
@@ -3749,18 +3727,13 @@ void CL_Init( void ) {
 	//
 	Cmd_AddCommand ("cmd", CL_ForwardToServer_f);
 #if CL_MAX_SPLITVIEW > 1
-	Cmd_AddCommand ("dropin", CL_DropIn_f);
-	Cmd_AddCommand ("dropout", CL_DropOut_f);
-	Cmd_AddCommand ("2dropin", CL_2DropIn_f);
-	Cmd_AddCommand ("2dropout", CL_2DropOut_f);
-#endif
-#if CL_MAX_SPLITVIEW > 2
-	Cmd_AddCommand ("3dropin", CL_3DropIn_f);
-	Cmd_AddCommand ("3dropout", CL_3DropOut_f);
-#endif
-#if CL_MAX_SPLITVIEW > 3
-	Cmd_AddCommand ("4dropin", CL_4DropIn_f);
-	Cmd_AddCommand ("4dropout", CL_4DropOut_f);
+	{
+		int i;
+		for ( i = 0; i < CL_MAX_SPLITVIEW; i++ ) {
+			Cmd_AddCommand ( Com_LocalPlayerCvarName( i, "dropin" ), CL_DropIn_f );
+			Cmd_AddCommand ( Com_LocalPlayerCvarName( i, "dropout" ), CL_DropOut_f );
+		}
+	}
 #endif
 	Cmd_AddCommand ("configstrings", CL_Configstrings_f);
 	Cmd_AddCommand ("clientinfo", CL_Clientinfo_f);
@@ -4768,4 +4741,56 @@ qboolean CL_GetLocalPlayerLocation(char *buf, int bufLength, int localPlayerNum)
 			(int)ps->origin[1], (int)ps->origin[2],
 			(int)(ps->viewangles[YAW]+360)%360);
 	return qtrue;
+}
+
+/*
+==================
+CL_ServerIsWarpzone
+
+Connected (or connecting) to a host through a Warpzone room.
+==================
+*/
+qboolean CL_ServerIsWarpzone( void ) {
+	return clc.state >= CA_CONNECTING && clc.serverAddress.type == NA_WARPZONE;
+}
+
+/*
+==================
+CL_WzMatchState / CL_WzDemoRecording
+
+Warpzone replays: is a match running here (1), a demo playing (2) or neither (0)?
+==================
+*/
+int CL_WzMatchState( char *map, int mapSize ) {
+	if ( map && mapSize > 0 ) {
+		Q_strncpyz( map, cl.mapname, mapSize );
+	}
+	if ( clc.demoplaying ) {
+		return 2;
+	}
+	return clc.state == CA_ACTIVE ? 1 : 0;
+}
+
+qboolean CL_WzDemoRecording( char *name, int nameSize ) {
+	if ( name && nameSize > 0 ) {
+		Q_strncpyz( name, clc.demorecording ? clc.demoName : "", nameSize );
+	}
+	return clc.demorecording;
+}
+
+/*
+==================
+CL_WzLocalPlayerActive
+
+Warpzone warp mode: is this local player in the match (for the hand-off to another game)?
+==================
+*/
+qboolean CL_WzLocalPlayerActive( int localPlayerNum ) {
+	if ( localPlayerNum < 0 || localPlayerNum >= CL_MAX_SPLITVIEW ) {
+		return qfalse;
+	}
+	if ( clc.state < CA_CONNECTED ) {
+		return localPlayerNum == 0;
+	}
+	return clc.playerNums[localPlayerNum] != -1;
 }

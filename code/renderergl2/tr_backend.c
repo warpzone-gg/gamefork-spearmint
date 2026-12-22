@@ -1691,13 +1691,33 @@ const void	*RB_SwapBuffers( const void *data ) {
 		}
 	}
 
-	if ( !glState.finishCalled ) {
-		qglFinish();
+	{
+		// Warpzone: com_frameStats also reports the time spent in glFinish and the swap
+		static cvar_t *frameStats;
+		int t0 = 0, t1 = 0;
+
+		if ( !frameStats ) {
+			frameStats = ri.Cvar_Get( "com_frameStats", "0", CVAR_TEMP );
+		}
+		if ( frameStats->integer > 0 ) {
+			t0 = ri.Milliseconds();
+		}
+		if ( !glState.finishCalled ) {
+			qglFinish();
+		}
+		if ( frameStats->integer > 0 ) {
+			t1 = ri.Milliseconds();
+		}
+
+		GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
+
+		GLimp_EndFrame();
+
+		if ( frameStats->integer > 0 ) {
+			ri.Cvar_SetValue( "r_finishMsec", t1 - t0 );
+			ri.Cvar_SetValue( "r_swapMsec", ri.Milliseconds() - t1 );
+		}
 	}
-
-	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
-
-	GLimp_EndFrame();
 
 	backEnd.projection2D = qfalse;
 

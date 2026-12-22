@@ -198,6 +198,127 @@ static void CG_AddTestModel (void) {
 
 /*
 =================
+CG_SplitviewGrid
+
+Warpzone: columns and rows of the splitscreen grid for n viewports
+(n > 2; 2 and the unequal 3 are handled by CG_CalcVrect itself).
+
+Candidates are the grids without an empty row or column. cg_splitviewLayout
+0 (auto) takes the one whose cells come closest to a 3:2 shape on this
+screen, 1 (side by side) the next one with more columns, 2 (stacked) the
+next one with more rows. Cells narrower than 1:2 or wider than 4:1 are
+never used.
+=================
+*/
+static int cg_forcedGridCols, cg_forcedGridRows;
+
+void CG_SplitviewGrid( int n, int *cols, int *rows ) {
+	int c, r, best, bestCols, numCands;
+	int candCols[MAX_SPLITVIEW + 1], candRows[MAX_SPLITVIEW + 1];
+	float screenAspect, aspect, d, bestDist;
+
+	if ( cg_forcedGridCols > 0 ) {
+		*cols = cg_forcedGridCols;
+		*rows = cg_forcedGridRows;
+		return;
+	}
+
+	if ( n < 1 ) {
+		n = 1;
+	}
+
+	screenAspect = cgs.glconfig.vidHeight > 0 ? (float)cgs.glconfig.vidWidth / cgs.glconfig.vidHeight : 4.0f / 3.0f;
+
+	numCands = 0;
+	best = -1;
+	bestDist = 0;
+	for ( c = 1; c <= n && numCands < MAX_SPLITVIEW + 1; c++ ) {
+		r = ( n + c - 1 ) / c;
+		if ( ( c - 1 ) * r >= n || c * ( r - 1 ) >= n ) {
+			continue; // would leave a row or column empty
+		}
+		aspect = screenAspect * r / c;
+		if ( aspect < 0.5f || aspect > 4.0f ) {
+			continue;
+		}
+		candCols[numCands] = c;
+		candRows[numCands] = r;
+		d = aspect > 1.5f ? aspect / 1.5f : 1.5f / aspect;
+		if ( best < 0 || d < bestDist ) {
+			best = numCands;
+			bestDist = d;
+		}
+		numCands++;
+	}
+
+	if ( best < 0 ) {
+		// very odd screen shape: plain near-square grid
+		for ( c = 1; c * c < n; c++ ) {
+		}
+		*cols = c;
+		*rows = ( n + c - 1 ) / c;
+		return;
+	}
+
+	// candidates are sorted by columns, ascending
+	if ( cg_splitviewLayout.integer == 1 && best + 1 < numCands ) {
+		best++;
+	} else if ( cg_splitviewLayout.integer == 2 && best > 0 ) {
+		best--;
+	}
+
+	bestCols = candCols[best];
+	*cols = bestCols;
+	*rows = candRows[best];
+}
+
+/*
+=================
+CG_SplitviewVertical
+
+Warpzone: two (or the unequal three) viewports side by side?
+=================
+*/
+static qboolean CG_SplitviewVertical( void ) {
+	if ( cg_splitviewLayout.integer == 1 ) {
+		return qtrue;
+	}
+	if ( cg_splitviewLayout.integer == 2 ) {
+		return qfalse;
+	}
+	return cg_splitviewVertical.integer != 0;
+}
+
+/*
+=================
+CG_TextScale
+
+Warpzone: scale for HUD text in the current viewport. In split screen
+cg_splitviewTextScale 0 (auto) sizes text so a line of about 26 big
+characters fits the viewport width, between 1x and 2x.
+=================
+*/
+float CG_TextScale( void ) {
+	float s;
+
+	if ( cg.numViewports == 1 ) {
+		return cg_hudTextScale.value;
+	}
+	if ( cg_splitviewTextScale.value > 0 ) {
+		return cg_splitviewTextScale.value;
+	}
+
+	s = cgs.screenFakeWidth / ( 26.0f * BIGCHAR_WIDTH );
+	if ( s < 1.0f ) {
+		s = 1.0f;
+	} else if ( s > 2.0f ) {
+		s = 2.0f;
+	}
+	return s;
+}
+
+/*
+=================
 CG_CalcVrect
 
 Sets the coordinates of the viewport and rendered window
@@ -213,7 +334,7 @@ void CG_CalcVrect (void) {
 
 	// Splitscreen viewports
 	if (cg.numViewports == 2) {
-		if (cg_splitviewVertical.integer) {
+		if (CG_SplitviewVertical()) {
 			cg.viewportWidth *= 0.5f;
 
 			if (cg.viewport == 1) {
@@ -229,7 +350,7 @@ void CG_CalcVrect (void) {
 	}
 	// if third view port should be half of the window instead of a quarter
 	else if (cg.numViewports == 3 && !cg_splitviewThirdEqual.integer) {
-		if (cg_splitviewVertical.integer) {
+		if (CG_SplitviewVertical()) {
 			if (cg.viewport == 2) {
 				cg.viewportWidth *= 0.5f;
 				cg.viewportX += cg.viewportWidth;
@@ -255,17 +376,22 @@ void CG_CalcVrect (void) {
 			}
 		}
 	}
-	else if (cg.numViewports > 1 && cg.numViewports <= 4) {
-		cg.viewportWidth *= 0.5f;
-		cg.viewportHeight *= 0.5f;
+	else if (cg.numViewports > 1) {
+		// Warpzone: grids for up to 12 viewports (shape from CG_SplitviewGrid)
+		int cols, rows;
+		int x0, x1, y0, y1;
 
-		if (cg.viewport == 1 || cg.viewport == 3) {
-			cg.viewportX += cg.viewportWidth;
-		}
+		CG_SplitviewGrid( cg.numViewports, &cols, &rows );
 
-		if (cg.viewport == 2 || cg.viewport == 3) {
-			cg.viewportY += cg.viewportHeight;
-		}
+		x0 = cgs.glconfig.vidWidth * ( cg.viewport % cols ) / cols;
+		x1 = cgs.glconfig.vidWidth * ( cg.viewport % cols + 1 ) / cols;
+		y0 = cgs.glconfig.vidHeight * ( cg.viewport / cols ) / rows;
+		y1 = cgs.glconfig.vidHeight * ( cg.viewport / cols + 1 ) / rows;
+
+		cg.viewportX = x0;
+		cg.viewportY = y0;
+		cg.viewportWidth = x1 - x0;
+		cg.viewportHeight = y1 - y0;
 	}
 
 	// Viewport scale and offset
@@ -1211,17 +1337,26 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 		CG_LoadDeferredPlayers();
 	}
 
-	// if there are 3 viewports of equal size, fill the fourth quarter of the window
-	if ( cg.numViewports == 3 && cg_splitviewThirdEqual.integer ) {
-		// Setup forth viewport
-		cg.numViewports = 4;
-		cg.viewport = 3;
+	// if the grid has empty cells (3 equal viewports, 5, 7, 8, 10, 11), fill them
+	if ( cg.numViewports > 2 && ( cg.numViewports != 3 || cg_splitviewThirdEqual.integer ) ) {
+		int cols, rows, used = cg.numViewports;
 
-		// calculate size of viewport
-		CG_CalcVrect();
+		CG_SplitviewGrid( used, &cols, &rows );
 
-		CG_ClearViewport();
-		CG_DrawTourneyScoreboard();
+		// keep this grid while drawing the empty cells as viewports of their own
+		cg_forcedGridCols = cols;
+		cg_forcedGridRows = rows;
+		for ( cg.viewport = used; cg.viewport < cols * rows; cg.viewport++ ) {
+			cg.numViewports = cols * rows;
+
+			// calculate size of viewport
+			CG_CalcVrect();
+
+			CG_ClearViewport();
+			CG_DrawTourneyScoreboard();
+		}
+		cg_forcedGridCols = cg_forcedGridRows = 0;
+		cg.numViewports = used;
 	}
 
 	if (cg.numViewports != 1) {

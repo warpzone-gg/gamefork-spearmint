@@ -97,7 +97,7 @@ float CalcFog(vec3 position)
 	float eyeOutside = float(u_FogEyeT < 0.0);
 
 	if ( u_FogType == FT_LINEAR ) {
-		if ( eyeOutside == 0 )
+		if ( eyeOutside == 0.0 )
 			t += u_FogEyeT;
 
 		return s * t;

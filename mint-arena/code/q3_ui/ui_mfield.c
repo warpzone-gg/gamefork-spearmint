@@ -132,7 +132,7 @@ sfxHandle_t MenuField_Key( menufield_s* m, int* key )
 
 	keycode = *key;
 
-	switch ( keycode )
+	switch ( Key_JoyBase( keycode ) )
 	{
 		case K_KP_ENTER:
 		case K_ENTER:

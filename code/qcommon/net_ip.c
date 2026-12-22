@@ -427,6 +427,9 @@ qboolean NET_CompareBaseAdrMask(netadr_t a, netadr_t b, int netmask)
 	if (a.type == NA_LOOPBACK)
 		return qtrue;
 
+	if (a.type == NA_WARPZONE)
+		return !memcmp(a.ip, b.ip, 4);
+
 	if(a.type == NA_IP)
 	{
 		addra = (byte *) &a.ip;
@@ -490,6 +493,12 @@ const char	*NET_AdrToString (netadr_t a)
 		Com_sprintf (s, sizeof(s), "loopback");
 	else if (a.type == NA_BOT)
 		Com_sprintf (s, sizeof(s), "bot");
+	else if (a.type == NA_WARPZONE)
+	{
+		unsigned int peer;
+		memcpy(&peer, a.ip, 4);
+		Com_sprintf (s, sizeof(s), "wz:%u", peer);
+	}
 	else if (a.type == NA_IP || a.type == NA_IP6)
 	{
 		struct sockaddr_storage sadr;
@@ -510,6 +519,8 @@ const char	*NET_AdrToStringwPort (netadr_t a)
 		Com_sprintf (s, sizeof(s), "loopback");
 	else if (a.type == NA_BOT)
 		Com_sprintf (s, sizeof(s), "bot");
+	else if (a.type == NA_WARPZONE)
+		Q_strncpyz(s, NET_AdrToString(a), sizeof(s));
 	else if(a.type == NA_IP)
 		Com_sprintf(s, sizeof(s), "%s:%hu", NET_AdrToString(a), ntohs(a.port));
 	else if(a.type == NA_IP6)
@@ -672,6 +683,11 @@ Sys_SendPacket
 void Sys_SendPacket( int length, const void *data, netadr_t to ) {
 	int				ret = SOCKET_ERROR;
 	struct sockaddr_storage	addr;
+
+	if( to.type == NA_WARPZONE ) {
+		NET_WZ_Send( length, data, to );
+		return;
+	}
 
 	if( to.type != NA_BROADCAST && to.type != NA_IP && to.type != NA_IP6 && to.type != NA_MULTICAST6)
 	{

@@ -86,41 +86,41 @@ void main()
 		
 	vec3 dist = u_DlightInfo.xyz - position;
 
-	float dlightmod = 0;
+	float dlightmod = 0.0;
 
 	// ET global directed light
-	if (u_LightRadius < 0)
+	if (u_LightRadius < 0.0)
 	{
 		var_Tex1 = vec2(0.0);
 
 		dlightmod = u_Intensity * dot(u_DlightInfo.xyz, normal);
 		// if two sided, make value absolute
-		if (u_DlightInfo.a == 1 && dlightmod < 0) {
+		if (u_DlightInfo.a == 1.0 && dlightmod < 0.0) {
 			dlightmod = -dlightmod;
 		}
 		dlightmod += u_Intensity * 0.125;
 
 		if ( dlightmod < ( 1.0 / 128.0 ) )
 		{
-			dlightmod = 0;
+			dlightmod = 0.0;
 		}
 
 		dlightmod = clamp( dlightmod, 0.0, 1.0 );
 	}
 	// ET spherical dlight using vertex light
-	else if (u_LightRadius > 0)
+	else if (u_LightRadius > 0.0)
 	{
 		var_Tex1 = vec2(0.0);
 
 		vec3 dir = vec3(u_LightRadius) - abs(dist);
 
-		if (dir.x > 0 && dir.y > 0 && dir.z > 0)
+		if (dir.x > 0.0 && dir.y > 0.0 && dir.z > 0.0)
 		{
 			dlightmod = clamp(u_Intensity * dir.x * dir.y * dir.z * u_DlightInfo.a, 0.0, 1.0);
 
 			if ( dlightmod < ( 1.0 / 128.0 ) )
 			{
-				dlightmod = 0;
+				dlightmod = 0.0;
 			}
 		}
 	}

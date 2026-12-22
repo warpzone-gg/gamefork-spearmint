@@ -103,6 +103,8 @@ void		trap_SetMapTitle( const char *name );
 void		trap_SetViewAngles( int localPlayerNum, const vec3_t angles );
 void		trap_GetViewAngles( int localPlayerNum, const vec3_t angles );
 void		trap_SV_Shutdown( const char *msg );
+qboolean	trap_WZ_Text( const char *key, char *buf, int bufsize );	// Warpzone: our UI text in the player's language
+int			trap_WZ_Event( int localPlayerNum, const char *kind, const char *args );	// Warpzone: match events for replays, achievements
 
 // model collision
 void		trap_CM_LoadMap( const char *mapname );

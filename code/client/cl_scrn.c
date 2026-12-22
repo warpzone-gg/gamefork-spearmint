@@ -353,6 +353,9 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 	// draw UI and/or game scene
 	CL_CGameRendering(stereoFrame);
 
+	// Warpzone: on-screen touch controls over the match
+	IN_TouchDraw();
+
 	// debug graph can be drawn on top of anything
 	if ( cl_debuggraph->integer || cl_timegraph->integer ) {
 		SCR_DrawDebugGraph ();
@@ -393,7 +396,7 @@ void SCR_UpdateScreen( void ) {
 			SCR_DrawScreenField( STEREO_CENTER );
 		}
 
-		if ( com_speeds->integer ) {
+		if ( com_speeds->integer || com_frameStats->integer > 0 ) {
 			re.EndFrame( &time_frontend, &time_backend );
 		} else {
 			re.EndFrame( NULL, NULL );

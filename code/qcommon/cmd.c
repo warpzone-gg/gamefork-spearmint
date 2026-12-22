@@ -670,6 +670,18 @@ cmd_function_t *Cmd_FindCommand( const char *cmd_name )
 
 /*
 ============
+Cmd_Exists
+
+Warpzone: is there a command of this name (per-player commands in synced binds)
+============
+*/
+qboolean Cmd_Exists( const char *cmd_name )
+{
+	return Cmd_FindCommand( cmd_name ) != NULL;
+}
+
+/*
+============
 Cmd_AddCommandWithCompletion
 ============
 */

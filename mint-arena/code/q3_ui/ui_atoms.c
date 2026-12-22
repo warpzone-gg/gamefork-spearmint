@@ -461,6 +461,22 @@ void UI_DrawProportionalString( int x, int y, const char* str, int style, vec4_t
 
 	propScale = UI_ProportionalSizeScale( style );
 
+	// Warpzone: longer text (other languages) shrinks to fit the screen
+	{
+		float full = UI_ProportionalStringWidth( str ) * propScale;
+		float room = ( style & UI_FORMATMASK ) == UI_CENTER ? 2 * ( x < 320 ? x : 640 - x ) - 8
+			: ( style & UI_FORMATMASK ) == UI_RIGHT ? x - 4 : 636 - x;
+
+		if ( room < 160 ) {
+			room = 160;
+		}
+		if ( full > room ) {
+			float f = room / full;
+			y += PROP_HEIGHT * propScale * ( 1 - f ) / 2;
+			propScale *= f;
+		}
+	}
+
 	charh = propScale * PROP_HEIGHT;
 	scale = propScale * PROP_HEIGHT / 48.0f;
 
@@ -675,6 +691,10 @@ void UI_SetActiveMenu( uiMenuCommand_t menu ) {
 		return;
 	case UIMENU_INGAME:
 		trap_Cvar_SetValue( "cl_paused", 1 );
+		if ( UI_WarpActive() ) {
+			UI_WarpMenu();
+			return;
+		}
 		UI_InGameMenu();
 		return;
 	case UIMENU_TEAM:
@@ -697,6 +717,7 @@ void UI_KeyEvent( int key, qboolean down ) {
 	}
 
 	if (!down) {
+		UI_WarpKeyUp( key );	// the warp menu's held buttons
 		return;
 	}
 
@@ -862,6 +883,10 @@ void UI_Cache_f( void ) {
 }
 
 
+static void UI_WzJoin_f( void ) {
+	UI_WzJoinMenu( -1 );
+}
+
 consoleCommand_t	ui_commands[] = {
 	{ "iamacheater", UI_SPUnlock_f, 0 },
 	{ "iamamonkey", UI_SPUnlockMedals_f, 0 },
@@ -871,7 +896,12 @@ consoleCommand_t	ui_commands[] = {
 	{ "spmap", UI_SPMap_f, 0 },
 	{ "ui_cache", UI_Cache_f, 0 },
 	{ "ui_cinematics", UI_CinematicsMenu_f, 0 },
-	{ "ui_teamOrders", UI_TeamOrdersMenu_f, CMD_INGAME }
+	{ "ui_teamOrders", UI_TeamOrdersMenu_f, CMD_INGAME },
+	{ "ui_wzonline", UI_WzOnlineMenu, 0 },
+	{ "ui_wzstandings", UI_WzStandingsMenu, 0 },
+	{ "ui_wzfriends", UI_WzFriendsMenu, 0 },
+	{ "ui_wzjoin", UI_WzJoin_f, 0 },
+	{ "warp", UI_WarpStart, 0 }
 };
 
 int ui_numCommands = ARRAY_LEN( ui_commands );
@@ -951,6 +981,9 @@ void UI_Refresh( int realtime )
 		else
 			Menu_Draw( uis.activemenu );
 
+		// Warpzone: controller button hints
+		UI_WzDrawPadHints();
+
 		if( uis.firstdraw ) {
 			int i;
 
@@ -963,7 +996,9 @@ void UI_Refresh( int realtime )
 
 	// draw cursor
 	trap_R_SetColor( NULL );
-	CG_DrawPic( uis.cursorx-16, uis.cursory-16, 32, 32, uis.cursor);
+	if ( !uis.activemenu || !uis.activemenu->wzNoCursor ) {
+		CG_DrawPic( uis.cursorx-16, uis.cursory-16, 32, 32, uis.cursor);
+	}
 
 	if (uis.debug)
 	{

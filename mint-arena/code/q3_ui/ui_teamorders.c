@@ -213,7 +213,7 @@ sfxHandle_t UI_TeamOrdersMenu_Key( int key ) {
 		return Menu_DefaultKey( &teamOrdersMenuInfo.menu, key );
 	}
 
-	switch( key ) {
+	switch ( Key_JoyBase( key ) ) {
 		case K_MOUSE1:
 			x = l->generic.left;
 			y = l->generic.top;

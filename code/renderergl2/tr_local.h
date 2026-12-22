@@ -2075,6 +2075,7 @@ extern cvar_t	*r_colorize2DIdentity;
 extern cvar_t	*r_missingLightmapUseDiffuseLighting;
 
 extern cvar_t *r_vaoCache;
+extern cvar_t *r_vboStream;
 
 //====================================================================
 
@@ -2323,6 +2324,7 @@ typedef struct shaderCommands_s
 	vao_t       *vao;
 	qboolean    useInternalVao;
 	qboolean    useCacheVao;
+	int         streamIndexBase;	// Warpzone: where the last upload's indexes start in the stream ring
 
 	stageVars_t	svars QALIGN(16);
 

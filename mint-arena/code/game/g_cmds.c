@@ -610,6 +610,12 @@ void SetTeam( gentity_t *ent, const char *s ) {
 		team = TEAM_SPECTATOR;
 	}
 
+	// watching through Warpzone: no seat, whatever is asked
+	if ( player->pers.wzSpectator && team != TEAM_SPECTATOR ) {
+		trap_SendServerCommand( playerNum, "cp \"You are watching this match.\n\"" );
+		return;
+	}
+
 	//
 	// decide if we will allow the change
 	//
@@ -1864,10 +1870,11 @@ void ClientCommand( int connectionNum ) {
 
 	// Commands for extra local players.
 	// 2team, 2give, 2teamtask, ...
-	if (cmd[0] >= '2' && cmd[0] <= '0'+MAX_SPLITVIEW) {
-		localPlayerNum = cmd[0]-'1';
+	// Warpzone: 2 .. 12
+	if ( Com_LocalPlayerForCvarName( cmd ) > 0 ) {
+		localPlayerNum = Com_LocalPlayerForCvarName( cmd );
 
-		cmd++;
+		cmd += ( localPlayerNum + 1 >= 10 ) ? 2 : 1;
 
 		if ( connection->localPlayerNums[localPlayerNum] == -1 ) {
 			trap_SendServerCommandEx( connectionNum, -1, va("print \"unknown cmd %s\n\"", buf ) );

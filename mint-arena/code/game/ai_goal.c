@@ -212,11 +212,23 @@ void BotInterbreedGoalFuzzyLogic(int parent1, int parent2, int child)
 //===========================================================================
 void BotSaveGoalFuzzyLogic(int goalstate, char *filename)
 {
-	//bot_goalstate_t *gs;
+	bot_goalstate_t *gs;
+	char path[MAX_QPATH];
 
-	//gs = BotGoalStateFromHandle(goalstate);
-	//if (!gs) return;
-	//WriteWeightConfig(filename, gs->itemweightconfig);
+	gs = BotGoalStateFromHandle(goalstate);
+	if (!gs || !gs->itemweightconfig) return;
+	// Warpzone: default botfiles/trained/<the bot's item weight file>, which bots load next time
+	if (!filename || !filename[0])
+	{
+		const char *name = gs->itemweightconfig->filename;
+		if (!Q_stricmpn(name, "trained/", 8)) name += 8;
+		Com_sprintf(path, sizeof(path), BOTFILESBASEFOLDER "/trained/%s", name);
+		filename = path;
+	}
+	if (WriteWeightConfig(filename, gs->itemweightconfig))
+		BotAI_Print(PRT_MESSAGE, "bot training: wrote %s\n", filename);
+	else
+		BotAI_Print(PRT_ERROR, "bot training: could not write %s\n", filename);
 } //end of the function BotSaveGoalFuzzyLogic
 //===========================================================================
 //
@@ -1664,7 +1676,26 @@ int BotLoadItemWeights(int goalstate, char *filename)
 	gs = BotGoalStateFromHandle(goalstate);
 	if (!gs) return BLERR_CANNOTLOADITEMWEIGHTS;
 	//load the weight configuration
-	gs->itemweightconfig = ReadWeightConfig(filename);
+	gs->itemweightconfig = NULL;
+	// Warpzone: item weights from headless bot training (botfiles/trained/...) when there are any
+	if (bot_trained.integer)
+	{
+		char trained[MAX_QPATH];
+		fileHandle_t f;
+
+		Com_sprintf(trained, sizeof(trained), "trained/%s", filename);
+		if (trap_FS_FOpenFile(va(BOTFILESBASEFOLDER "/%s", trained), &f, FS_READ) > 0)
+		{
+			trap_FS_FCloseFile(f);
+			gs->itemweightconfig = ReadWeightConfig(trained);
+		}
+		else if (f)
+		{
+			trap_FS_FCloseFile(f);
+		}
+	}
+	if (!gs->itemweightconfig)
+		gs->itemweightconfig = ReadWeightConfig(filename);
 	if (!gs->itemweightconfig)
 	{
 		BotAI_Print(PRT_FATAL, "couldn't load weights\n");

@@ -460,7 +460,7 @@ RadioButton_Key
 */
 static sfxHandle_t RadioButton_Key( menuradiobutton_s *rb, int key )
 {
-	switch (key)
+	switch ( Key_JoyBase( key ) )
 	{
 		case K_MOUSE1:
 			if (!(rb->generic.flags & QMF_HASMOUSEFOCUS))
@@ -817,7 +817,7 @@ static sfxHandle_t SpinControl_Key( menulist_s *s, int key )
 	sfxHandle_t	sound;
 
 	sound = 0;
-	switch (key)
+	switch ( Key_JoyBase( key ) )
 	{
 		case K_JOY_DPAD_RIGHT:
 		case K_JOY_LEFTSTICK_RIGHT:
@@ -1655,7 +1655,7 @@ sfxHandle_t Menu_DefaultKey( menuframework_s *m, int key )
 	int				cursor_prev;
 
 	// menu system keys
-	switch ( key )
+	switch ( Key_JoyBase( key ) )
 	{
 		case K_JOY_B:
 		case K_2JOY_B:
@@ -1704,7 +1704,7 @@ sfxHandle_t Menu_DefaultKey( menuframework_s *m, int key )
 	}
 
 	// default handling
-	switch ( key )
+	switch ( Key_JoyBase( key ) )
 	{
 		case K_F11:
 			if ( trap_Cvar_VariableValue( "developer" ) ) {

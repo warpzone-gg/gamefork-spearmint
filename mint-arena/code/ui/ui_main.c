@@ -5640,3 +5640,11 @@ static void UI_StartServerRefresh(qboolean full, qboolean force)
 	}
 }
 
+
+// Warpzone: the controller drop-out overlay is in q3_ui (ui_wzpad.c); this ui has none
+void UI_WzPadFrame( void ) {
+}
+
+qboolean UI_WzPadTakeOver( int localPlayerNum ) {
+	return qfalse;
+}

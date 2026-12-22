@@ -1,0 +1,153 @@
+# Release: a tag v<version> (= the VERSION file) builds every platform, creates the GitHub release
+# and publishes the same version on warpzone.gg (wz publish, repository secret WARPZONE_PUBLISH_TOKEN).
+# libwarpzone and wz come from the Warpzone platform's releases at the version pinned in
+# packaging/warpzone/libwarpzone-version.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  SDL2_VERSION: "2.30.9"
+  WARPZONE_RELEASES: https://github.com/warpzone-gg/warpzone/releases/download
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=$(cat VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${GITHUB_REF_NAME#v}" != "$v" ]; then
+            echo "tag $GITHUB_REF_NAME does not match VERSION $v" >&2; exit 1
+          fi
+          grep -qx "## $v" CHANGELOG.md || { echo "CHANGELOG.md has no section ## $v" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - run: scripts/build-release.sh linux
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "dist/*/quake-iii-arena-*-linux-x86_64.tar.gz" }
+
+  windows:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 p7zip-full
+      - run: scripts/build-release.sh windows
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "dist/*/quake-iii-arena-*-windows-x86_64.zip" }
+
+  macos:
+    needs: version
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build-release.sh macos
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: "dist/*/quake-iii-arena-*-macos-universal.tar.gz" }
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Android SDK, NDK and SDL2 source
+        run: |
+          sudo apt-get update && sudo apt-get install -y p7zip-full
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;34.0.0" "platforms;android-34" "ndk;27.2.12479018" >/dev/null
+          mkdir -p .deps/src
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz" | tar -xz -C .deps/src
+      - name: Signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || { echo "secret ANDROID_KEYSTORE_BASE64 is missing" >&2; exit 1; }
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+      - run: scripts/build-release.sh android
+        env:
+          ANDROID_SDK: ${{ env.ANDROID_HOME }}
+          SDLSRC: ${{ github.workspace }}/.deps/src/SDL2-${{ env.SDL2_VERSION }}
+          ANDROID_KEYSTORE: ${{ runner.temp }}/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: "dist/*/quake-iii-arena-*-android.apk" }
+
+  portmaster:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: zig, SDL2 source
+        run: |
+          sudo apt-get update && sudo apt-get install -y cmake ninja-build llvm p7zip-full
+          T=$PWD/.toolchain
+          mkdir -p "$T/bin" "$T/src"
+          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$T"
+          mv "$T/zig-linux-x86_64-0.13.0" "$T/zig"
+          printf '#!/bin/sh\nexec %s/zig/zig cc -target aarch64-linux-gnu.2.27 "$@"\n' "$T" > "$T/bin/zcc-aarch64"
+          printf '#!/bin/sh\nexec %s/zig/zig ar "$@"\n' "$T" > "$T/bin/zar"
+          printf '#!/bin/sh\nexec %s/zig/zig ranlib "$@"\n' "$T" > "$T/bin/zranlib"
+          chmod +x "$T"/bin/*
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz" | tar -xz -C "$T/src"
+      - run: scripts/build-release.sh portmaster
+        env: { LLVM_NM: llvm-nm, LLVM_STRIP: llvm-strip }
+      - uses: actions/upload-artifact@v4
+        with: { name: portmaster, path: "dist/*/quake-iii-arena-*-portmaster.zip" }
+
+  release:
+    needs: [version, linux, windows, macos, android, portmaster]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - name: Assets and notes
+        run: |
+          mkdir -p out
+          find artifacts -type f -name "quake-iii-arena-$V-*" -exec mv {} out/ \;
+          for a in linux-x86_64.tar.gz windows-x86_64.zip macos-universal.tar.gz android.apk portmaster.zip; do
+            [ -f "out/quake-iii-arena-$V-$a" ] || { echo "missing quake-iii-arena-$V-$a" >&2; exit 1; }
+          done
+          (cd out && sha256sum quake-iii-arena-* > SHA256SUMS)
+          awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ]
+          ls -la out
+      - name: wz
+        run: |
+          W=$(tr -d ' \n' < packaging/warpzone/libwarpzone-version)
+          curl -fsSLo wz "$WARPZONE_RELEASES/v$W/wz-$W-x86_64-unknown-linux-musl"
+          curl -fsSLo wz-SHA256SUMS "$WARPZONE_RELEASES/v$W/SHA256SUMS"
+          grep " wz-$W-x86_64-unknown-linux-musl\$" wz-SHA256SUMS | sed "s/wz-$W-x86_64-unknown-linux-musl/wz/" | sha256sum -c
+          chmod +x wz
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --title "Warpzone Arena $V" --notes-file notes.md --prerelease
+          gh release upload "v$V" out/* --clobber
+      - name: Publish on warpzone.gg
+        env:
+          WARPZONE_SERVER: https://warpzone.gg
+          WARPZONE_PUBLISH_TOKEN: ${{ secrets.WARPZONE_PUBLISH_TOKEN }}
+        run: |
+          [ -n "$WARPZONE_PUBLISH_TOKEN" ] || { echo "secret WARPZONE_PUBLISH_TOKEN is missing" >&2; exit 1; }
+          ./wz publish quake-iii-arena "$V" --prerelease --notes notes.md \
+            --descriptor packaging/warpzone/quake-iii-arena.toml out/quake-iii-arena-$V-*
+          curl -fsS "$WARPZONE_SERVER/api/v1/games/quake-iii-arena/releases/$V" | head -c 600; echo

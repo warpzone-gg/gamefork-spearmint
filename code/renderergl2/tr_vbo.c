@@ -429,6 +429,107 @@ void R_BindNullVao(void)
 R_InitVaos
 ============
 */
+/*
+Warpzone: dynamic geometry streaming. The stock path orphans the whole tess buffer
+(glBufferData NULL) for every dynamic draw: hundreds of reallocations per frame, which
+mobile GL drivers answer with stalls and frame time spikes. With GL 3 / GLES 3 the tess
+buffers are a ring of TESS_STREAM_BATCHES batches; each draw writes its vertexes and
+indexes behind the previous ones through an unsynchronized map, and the buffer is only
+orphaned when the ring wraps. r_vboStream 0 = the stock path, 2 = glBufferSubData into
+the ring (much slower on Adreno, for comparison).
+*/
+#define TESS_STREAM_BATCHES 48
+static qboolean tessStream;
+static int tessStreamVertexOffset, tessStreamIndexOffset;
+
+static byte tessStreamScratch[PAD(sizeof(tess.xyz) + sizeof(tess.normal) + sizeof(tess.tangent) + sizeof(tess.color)
+	+ sizeof(tess.texCoords) + sizeof(tess.lightCoords) + sizeof(tess.lightdir) + 16 * ATTR_INDEX_COUNT, 16)];
+
+static void *RB_StreamMap(GLenum target, int *offset, int size, int bufferSize)
+{
+	GLbitfield access = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
+
+	if (*offset + size > bufferSize)
+	{
+		qglBufferData(target, bufferSize, NULL, GL_DYNAMIC_DRAW);
+		*offset = 0;
+	}
+	if (r_vboStream->integer == 2)
+		return tessStreamScratch;
+	// (GL_MAP_INVALIDATE_RANGE_BIT made Adreno drivers copy: 15 fps instead of 60)
+	return qglMapBufferRange(target, *offset, size, access);
+}
+
+static void RB_StreamUnmap(GLenum target, int offset, int size)
+{
+	if (r_vboStream->integer == 2)
+		qglBufferSubData(target, offset, size, tessStreamScratch);
+	else
+		qglUnmapBuffer(target);
+}
+
+static qboolean RB_StreamTessVao(unsigned int attribBits)
+{
+	int attribIndex, size = 0, base, indexesSize;
+	byte *dst;
+
+	if (!(attribBits & ATTR_BITS))
+		attribBits = ATTR_BITS;
+
+	for (attribIndex = 0; attribIndex < ATTR_INDEX_COUNT; attribIndex++)
+	{
+		if (attribBits & (1 << attribIndex))
+			size += PAD(tess.numVertexes * tess.vao->attribs[attribIndex].stride, 16);
+	}
+
+	dst = RB_StreamMap(GL_ARRAY_BUFFER, &tessStreamVertexOffset, size, tess.vao->vertexesSize);
+	if (!dst)
+		return qfalse;
+
+	base = tessStreamVertexOffset;
+	for (attribIndex = 0; attribIndex < ATTR_INDEX_COUNT; attribIndex++)
+	{
+		uint32_t attribBit = 1 << attribIndex;
+		vaoAttrib_t *vAtb = &tess.vao->attribs[attribIndex];
+
+		if (attribBits & attribBit)
+		{
+			int bytes = tess.numVertexes * vAtb->stride;
+
+			Com_Memcpy(dst, tess.attribPointers[attribIndex], bytes);
+			qglVertexAttribPointer(attribIndex, vAtb->count, vAtb->type, vAtb->normalized, vAtb->stride, BUFFER_OFFSET(base));
+			dst += PAD(bytes, 16);
+			base += PAD(bytes, 16);
+
+			if (!(glState.vertexAttribsEnabled & attribBit))
+			{
+				qglEnableVertexAttribArray(attribIndex);
+				glState.vertexAttribsEnabled |= attribBit;
+			}
+		}
+		else if (glState.vertexAttribsEnabled & attribBit)
+		{
+			qglDisableVertexAttribArray(attribIndex);
+			glState.vertexAttribsEnabled &= ~attribBit;
+		}
+	}
+	RB_StreamUnmap(GL_ARRAY_BUFFER, tessStreamVertexOffset, size);
+	tessStreamVertexOffset += size;
+
+	indexesSize = PAD(tess.numIndexes * sizeof(tess.indexes[0]), 16);
+	dst = RB_StreamMap(GL_ELEMENT_ARRAY_BUFFER, &tessStreamIndexOffset, indexesSize, tess.vao->indexesSize);
+	if (!dst)
+		return qfalse;
+	Com_Memcpy(dst, tess.indexes, tess.numIndexes * sizeof(tess.indexes[0]));
+	RB_StreamUnmap(GL_ELEMENT_ARRAY_BUFFER, tessStreamIndexOffset, indexesSize);
+	tess.streamIndexBase = tessStreamIndexOffset / sizeof(tess.indexes[0]);
+	tessStreamIndexOffset += indexesSize;
+
+	// ensure R_DrawElements() uses the correct glIndex_t type and size
+	tess.useCacheVao = qfalse;
+	return qtrue;
+}
+
 void R_InitVaos(void)
 {
 	int             vertexesSize, indexesSize;
@@ -448,6 +549,20 @@ void R_InitVaos(void)
 	vertexesSize *= SHADER_MAX_VERTEXES;
 
 	indexesSize = sizeof(tess.indexes[0]) * SHADER_MAX_INDEXES;
+
+	// Warpzone: the stream ring holds many batches (RB_UpdateTessVao)
+	tessStream = r_vboStream->integer && qglMapBufferRange && qglUnmapBuffer;
+	if (tessStream)
+	{
+		int batches = ri.Cvar_VariableIntegerValue("r_vboStreamBatches");
+
+		if (batches < 2)
+			batches = TESS_STREAM_BATCHES;
+		vertexesSize *= batches;
+		indexesSize *= batches;
+	}
+	tessStreamVertexOffset = tessStreamIndexOffset = 0;
+	tess.streamIndexBase = 0;
 
 	tess.vao = R_CreateVao("tessVertexArray_VAO", NULL, vertexesSize, NULL, indexesSize, VAO_USAGE_DYNAMIC);
 
@@ -618,6 +733,16 @@ void RB_UpdateTessVao(unsigned int attribBits)
 		int attribUpload;
 
 		R_BindVao(tess.vao);
+
+		if (tessStream)
+		{
+			if (RB_StreamTessVao(attribBits))
+				return;
+			// a failed map: the stock path from here on
+			tessStream = qfalse;
+			tess.streamIndexBase = 0;
+			ri.Printf(PRINT_WARNING, "r_vboStream: glMapBufferRange failed, streaming off\n");
+		}
 
 		// orphan old vertex buffer so we don't stall on it
 		qglBufferData(GL_ARRAY_BUFFER, tess.vao->vertexesSize, NULL, GL_DYNAMIC_DRAW);

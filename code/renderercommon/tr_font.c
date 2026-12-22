@@ -86,8 +86,11 @@ Suite 120, Rockville, Maryland 20850 USA.
 FT_Library ftLibrary = NULL;  
 #endif
 
-#define MAX_FONTS 12
+#define MAX_FONTS 160	// Warpzone: pages of the fallback font (fonts/wzintl.otf#<page>) count too
 static int registeredFontCount = 0;
+// Warpzone: "name.ttf#<page>" registers codepoints page*256 .. page*256+255 instead of 0..255,
+// so the game can draw any Unicode text (Cyrillic, Chinese) from one fallback font
+static int r_fontPage = 0;
 static fontInfo_t registeredFont[MAX_FONTS];
 
 #ifdef BUILD_FREETYPE
@@ -906,6 +909,9 @@ qboolean R_LoadDynamicFont( const char *fontName, int pointSize, float borderWid
 	}
 
 	COM_StripExtension( fontName, strippedName, sizeof ( strippedName ) );
+	if ( r_fontPage > 0 ) {
+		Q_strcat( strippedName, sizeof( strippedName ), va( "_p%d", r_fontPage ) );
+	}
 
 	if (registeredFontCount >= MAX_FONTS) {
 		len = ri.FS_ReadFile(fontName, NULL);
@@ -1035,6 +1041,10 @@ qboolean R_LoadDynamicFont( const char *fontName, int pointSize, float borderWid
 		if ( i == GLYPH_END + 1 ) {
 			// upload/save current image buffer
 			glyph = NULL;
+		} else if ( r_fontPage > 0 ) {
+			unsigned long cp = (unsigned long)r_fontPage * 256 + i;
+			glyph = RE_ConstructGlyphInfo(fontName, imageSize, out, &xOut, &yOut, &rowHeight,
+				FT_Get_Char_Index( face, cp ) ? face : NULL, cp, borderWidth, forceAutoHint);
 		} else {
 			glyph = RE_ConstructGlyphInfo(fontName, imageSize, out, &xOut, &yOut, &rowHeight, face, R_RemapGlyphCharacter( face, i ), borderWidth, forceAutoHint);
 		}
@@ -1159,6 +1169,9 @@ static qboolean R_GetFont(const char *name, int pointSize, float borderWidth, qb
 #endif
 
 	COM_StripExtension( name, strippedName, sizeof ( strippedName ) );
+	if ( r_fontPage > 0 ) {
+		Q_strcat( strippedName, sizeof( strippedName ), va( "_p%d", r_fontPage ) );
+	}
 	if ( borderWidth != 0 ) {
 		Com_sprintf( datName, sizeof ( datName ), "%s_%i_b%g.dat", strippedName, pointSize, borderWidth );
 	} else {
@@ -1254,6 +1267,30 @@ void RE_RegisterFont(const char *fontName, int pointSize, float borderWidth, qbo
 	}
 
 	R_IssuePendingRenderCommands();
+
+	{
+		const char *hash = strchr( fontName, '#' );
+
+		if ( hash ) {
+			char		pageName[MAX_QPATH];
+			qboolean	ok;
+
+			Q_strncpyz( pageName, fontName, sizeof( pageName ) );
+			if ( hash - fontName < (int)sizeof( pageName ) ) {
+				pageName[hash - fontName] = '\0';
+			}
+			r_fontPage = atoi( hash + 1 );
+			if ( r_fontPage < 0 || r_fontPage > 0x10FF ) {
+				r_fontPage = 0;
+			}
+			ok = R_GetFont( pageName, pointSize, borderWidth, forceAutoHint, &font );
+			r_fontPage = 0;
+			if ( ok ) {
+				Com_Memcpy2( vmFont, vmFontBufSize, &font, sizeof ( fontInfo_t ) );
+			}
+			return;
+		}
+	}
 
 	if ( R_GetFont( fontName, pointSize, borderWidth, forceAutoHint, &font ) ) {
 		Com_Memcpy2( vmFont, vmFontBufSize, &font, sizeof ( fontInfo_t ) );

@@ -2665,7 +2665,7 @@ static rectDef_t *Item_CorrectedTextRect(itemDef_t *item) {
 // menu item key horizontal action: -1 = previous value, 1 = next value, 0 = no change
 int UI_SelectForKey(int key)
 {
-	switch (key) {
+	switch ( Key_JoyBase( key ) ) {
 		case K_MOUSE1:
 		case K_MOUSE3:
 		case K_ENTER:
@@ -2761,7 +2761,7 @@ void Menu_HandleKey(menuDef_t *menu, int key, qboolean down) {
 	}
 
 	// default handling
-	switch ( key ) {
+	switch ( Key_JoyBase( key ) ) {
 
 		case K_F11:
 			if (DC->getCVarValue("developer")) {
@@ -3559,7 +3559,7 @@ qboolean Item_Bind_HandleKey(itemDef_t *item, int key, qboolean down) {
 	if (!g_waitingForKey)
 	{
 		if (down && ((key == K_MOUSE1 && Rect_ContainsPoint(&item->window.rect, DC->cursorx, DC->cursory))
-				|| key == K_ENTER || key == K_KP_ENTER || key == K_JOY_A || key == K_2JOY_A || key == K_3JOY_A || key == K_4JOY_A)) {
+				|| key == K_ENTER || key == K_KP_ENTER || Key_JoyBase( key ) == K_JOY_A)) {
 			g_waitingForKey = qtrue;
 			g_bindItem = item;
 		}

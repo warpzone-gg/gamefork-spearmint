@@ -1742,11 +1742,7 @@ void CG_CenterPrint( int localPlayerNum, const char *str, int y, float charScale
 
 	player = &cg.localPlayers[localPlayerNum];
 
-	if ( cg.numViewports != 1 ) {
-		charScale *= cg_splitviewTextScale.value;
-	} else {
-		charScale *= cg_hudTextScale.value;
-	}
+	// Warpzone: the text scale of the viewport is applied when drawing
 
 	Q_strncpyz( player->centerPrint, str, sizeof(player->centerPrint) );
 
@@ -1777,7 +1773,7 @@ static void CG_DrawCenterString( void ) {
 
 	CG_DrawStringAutoWrap( SCREEN_WIDTH / 2, cg.cur_lc->centerPrintY, cg.cur_lc->centerPrint,
 			UI_CENTER|UI_VA_CENTER|UI_DROPSHADOW|UI_GIANTFONT|UI_NOSCALE, color,
-			cg.cur_lc->centerPrintCharScale, 0, 0, cgs.screenFakeWidth - 64 );
+			cg.cur_lc->centerPrintCharScale * CG_TextScale(), 0, 0, cgs.screenFakeWidth - 64 );
 }
 
 
@@ -1791,7 +1787,8 @@ for a few moments
 */
 void CG_GlobalCenterPrint( const char *str, int y, float charScale ) {
 	if ( cg.numViewports != 1 ) {
-		charScale *= cg_splitviewTextScale.value;
+		// Warpzone: drawn once over the whole screen; 0 is auto (per viewport)
+		charScale *= cg_splitviewTextScale.value > 0 ? cg_splitviewTextScale.value : 2.0f;
 	} else {
 		charScale *= cg_hudTextScale.value;
 	}
@@ -2357,7 +2354,7 @@ qboolean CG_AnyScoreboardShowing( void ) {
 
 static qboolean CG_DrawScoreboard( void ) {
 #ifdef MISSIONPACK_HUD
-	static qboolean firstTime[MAX_SPLITVIEW] = {qtrue, qtrue, qtrue, qtrue};
+	static qboolean firstTime[MAX_SPLITVIEW] = {qtrue, qtrue, qtrue, qtrue, qtrue, qtrue, qtrue, qtrue, qtrue, qtrue, qtrue, qtrue};
 
 	CG_SetScreenPlacement(PLACE_CENTER, PLACE_CENTER);
 
@@ -3076,6 +3073,9 @@ void CG_DrawDemoRecording( void ) {
 #endif
 
 	trap_GetDemoName( demoName, sizeof( demoName ) );
+	if ( !Q_stricmpn( demoName, "wz-", 3 ) ) {
+		return;	// Warpzone: every match is recorded for its replay, quietly
+	}
 	pos = trap_GetDemoPos();
 	Com_sprintf( string, sizeof (string), "RECORDING %s: %ik", demoName, pos / 1024 );
 

@@ -1108,18 +1108,14 @@ void Cvar_Set_f( void ) {
 			flag = CVAR_ARCHIVE;
 			break;
 		case 'u':
-			switch( cmd[4] ) {
-				default:
+			// Warpzone: setu, setu2 .. setu12
+			{
+				int n = atoi( cmd + 4 );
+				if ( n >= 2 && n <= MAX_SPLITVIEW ) {
+					flag = CVAR_USERINFO_FOR( n - 1 );
+				} else {
 					flag = CVAR_USERINFO;
-					break;
-				case '2':
-					flag = CVAR_USERINFO2;
-					break;
-				case '3':
-					flag = CVAR_USERINFO3;
-					break;
-				case '4':
-					flag = CVAR_USERINFO4;
+				}
 			}
 			break;
 		case 's':
@@ -1240,6 +1236,11 @@ void Cvar_List_f( void ) {
 		}
 		if (var->flags & CVAR_USERINFO4) {
 			Com_Printf("4");
+		} else {
+			Com_Printf(" ");
+		}
+		if (var->flags & ( CVAR_USERINFO_EXTRA & ~( CVAR_USERINFO2|CVAR_USERINFO3|CVAR_USERINFO4 ) )) {
+			Com_Printf("+");
 		} else {
 			Com_Printf(" ");
 		}
@@ -1511,8 +1512,8 @@ char *Cvar_InfoString(int bit)
 		if(var->name && (var->flags & bit))
 		{
 			// If extra local client userinfo, remove "#" (2, 3, or 4) from the beginning of each var.
-			if ((bit & (CVAR_USERINFO2|CVAR_USERINFO3|CVAR_USERINFO4)) && isdigit(var->name[0]))
-				Info_SetValueForKey (info, &var->name[1], var->string);
+			if ((bit & CVAR_USERINFO_EXTRA) && isdigit(var->name[0]))
+				Info_SetValueForKey (info, Com_LocalPlayerBaseCvarName(var->name), var->string);
 			else
 				Info_SetValueForKey (info, var->name, var->string);
 		}
@@ -1540,8 +1541,8 @@ char *Cvar_InfoString_Big(int bit)
 		if(var->name && (var->flags & bit))
 		{
 			// If extra local client userinfo, remove "#" (2, 3, or 4) from the beginning of each var.
-			if ((bit & (CVAR_USERINFO2|CVAR_USERINFO3|CVAR_USERINFO4)) && isdigit(var->name[0]))
-				Info_SetValueForKey_Big (info, &var->name[1], var->string);
+			if ((bit & CVAR_USERINFO_EXTRA) && isdigit(var->name[0]))
+				Info_SetValueForKey_Big (info, Com_LocalPlayerBaseCvarName(var->name), var->string);
 			else
 				Info_SetValueForKey_Big (info, var->name, var->string);
 		}
@@ -1775,8 +1776,13 @@ void Cvar_Init (void)
 	Cmd_SetCommandCompletionFunc( "setu2", Cvar_CompleteCvarName );
 	Cmd_AddCommand ("setu3", Cvar_Set_f);
 	Cmd_SetCommandCompletionFunc( "setu3", Cvar_CompleteCvarName );
-	Cmd_AddCommand ("setu4", Cvar_Set_f);
-	Cmd_SetCommandCompletionFunc( "setu4", Cvar_CompleteCvarName );
+	{
+		int i;
+		for ( i = 3; i < MAX_SPLITVIEW; i++ ) {
+			Cmd_AddCommand (va("setu%d", i + 1), Cvar_Set_f);
+			Cmd_SetCommandCompletionFunc( va("setu%d", i + 1), Cvar_CompleteCvarName );
+		}
+	}
 	Cmd_AddCommand ("seta", Cvar_Set_f);
 	Cmd_SetCommandCompletionFunc( "seta", Cvar_CompleteCvarName );
 	Cmd_AddCommand ("reset", Cvar_Reset_f);

@@ -182,6 +182,9 @@ typedef struct _tag_menuframework
 	qboolean	wrapAround;
 	qboolean	fullscreen;
 	qboolean	showlogo;
+
+	const char	*wzStartHint;
+	qboolean	wzNoCursor;		// Warpzone: controller-only screen, no mouse cursor	// Warpzone: what START does here (shown with the button hints), NULL if nothing
 } menuframework_s;
 
 typedef struct
@@ -447,6 +450,38 @@ extern void ArenaServers_Cache( void );
 // ui_startserver.c
 //
 extern void UI_StartServerMenu( qboolean multiplayer );
+extern void UI_WzStartServerMenu( int joinedMask );
+
+//
+// ui_wzjoin.c (Warpzone)
+//
+extern void UI_WzJoinMenu_Cache( void );
+extern void UI_WzJoinMenu( int joinPlayer );
+
+//
+// ui_wzonline.c
+//
+extern void UI_WzOnlineMenu( void );
+extern void UI_WzStandingsMenu( void );
+extern void UI_WzFriendsMenu( void );
+extern void UI_WzDrawPadHints( void );
+
+//
+// ui_wzwarp.c
+//
+extern void UI_WarpRemember( int gametype, const char *map, int skill, const char *bots );
+extern void UI_WarpStart( void );
+extern qboolean UI_WarpAutoStart( void );
+extern qboolean UI_WarpActive( void );
+
+//
+// ui_wzpad.c
+//
+extern void UI_WzPadFrame( void );
+extern qboolean UI_WzPadTakeOver( int localPlayerNum );
+extern void UI_WzPadClear( void );
+extern void UI_WarpMenu( void );
+extern void UI_WarpKeyUp( int key );
 extern void StartServer_Cache( void );
 extern void ServerOptions_Cache( void );
 extern void UI_BotSelectMenu( char *bot );

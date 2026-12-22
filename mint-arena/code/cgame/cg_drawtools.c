@@ -89,60 +89,6 @@ Adjusted for resolution and screen aspect ratio
 ================
 */
 void CG_AdjustFrom640( float *x, float *y, float *w, float *h ) {
-	int viewXBias = 0;
-	int viewYBias = 0;
-
-	if (cg.numViewports != 1 && cg.snap && ( x != NULL || y != NULL ) ) {
-		qboolean right = qfalse;
-		qboolean down = qfalse;
-
-		if (cg.numViewports == 2) {
-			if (cg.viewport == 1) {
-				if (cg_splitviewVertical.integer) {
-					right = qtrue;
-				} else {
-					down = qtrue;
-				}
-			}
-		}
-		else if (cg.numViewports == 3 && !cg_splitviewThirdEqual.integer) {
-			if (cg.viewport == 2) {
-				if (cg_splitviewVertical.integer) {
-					right = qtrue;
-				} else {
-					down = qtrue;
-				}
-			} else if (cg.viewport == 1) {
-				if (!cg_splitviewVertical.integer) {
-					right = qtrue;
-				} else {
-					down = qtrue;
-				}
-			}
-		}
-		else if (cg.numViewports <= 4) {
-			if (cg.viewport == 1 || cg.viewport == 3) {
-				right = qtrue;
-			}
-			if (cg.viewport == 2 || cg.viewport == 3) {
-				down = qtrue;
-			}
-		}
-
-		if (right) {
-			viewXBias = 2;
-			if ( x != NULL ) {
-				*x += SCREEN_WIDTH;
-			}
-		}
-		if (down) {
-			viewYBias = 2;
-			if ( y != NULL ) {
-				*y += SCREEN_HEIGHT;
-			}
-		}
-	}
-
 	if (cg_horizontalPlacement == PLACE_STRETCH) {
 		// scale for screen sizes (not aspect correct in wide screen)
 		if ( w != NULL ) {
@@ -167,8 +113,6 @@ void CG_AdjustFrom640( float *x, float *y, float *w, float *h ) {
 				*x += cgs.screenXBias*2;
 			}
 
-			// Offset for widescreen
-			*x += cgs.screenXBias*(viewXBias);
 		}
 	}
 
@@ -193,8 +137,16 @@ void CG_AdjustFrom640( float *x, float *y, float *w, float *h ) {
 				*y += cgs.screenYBias*2;
 			}
 
-			// Offset for narrow-screen
-			*y += cgs.screenYBias*(viewYBias);
+		}
+	}
+
+	// Warpzone: splitscreen viewport offset (any grid size)
+	if ( cg.numViewports != 1 && cg.snap ) {
+		if ( x != NULL ) {
+			*x += cg.viewportX;
+		}
+		if ( y != NULL ) {
+			*y += cg.viewportY;
 		}
 	}
 }
@@ -493,14 +445,25 @@ void CG_DrawStringCommon( int x, int y, const char* str, int style, const fontIn
 	}
 
 	if ( !( style & UI_NOSCALE ) && cg.cur_lc ) {
-		if ( cg.numViewports != 1 ) {
-			shadowOffset *= cg_splitviewTextScale.value;
-			scale *= cg_splitviewTextScale.value;
-			charh *= cg_splitviewTextScale.value;
-		} else {
-			shadowOffset *= cg_hudTextScale.value;
-			scale *= cg_hudTextScale.value;
-			charh *= cg_hudTextScale.value;
+		float textScale = CG_TextScale();
+
+		shadowOffset *= textScale;
+		scale *= textScale;
+		charh *= textScale;
+	}
+
+	// Warpzone: a centred single line wider than the viewport is shrunk to fit
+	// (small split screen viewports)
+	if ( wrapX <= 0 && cursorChar < 0 && ( style & UI_FORMATMASK ) == UI_CENTER ) {
+		float width = Text_Width( str, font, scale, 0 );
+		float room = cgs.screenFakeWidth - 16;
+
+		if ( room > 0 && width > room ) {
+			float f = room / width;
+
+			shadowOffset *= f;
+			scale *= f;
+			charh *= f;
 		}
 	}
 
@@ -573,11 +536,7 @@ void CG_DrawStringCommon( int x, int y, const char* str, int style, const fontIn
 		int gap = CG_DrawStringLineHeight( style | UI_NOSCALE ) - font->pointSize;
 
 		if ( !( style & UI_NOSCALE ) && cg.cur_lc ) {
-			if ( cg.numViewports != 1 ) {
-				gap *= cg_splitviewTextScale.value;
-			} else {
-				gap *= cg_hudTextScale.value;
-			}
+			gap *= CG_TextScale();
 		}
 
 		Text_Paint_AutoWrapped( x, y, font, scale, drawcolor, str, 0, maxChars, shadowOffset, gradient, !!( style & UI_FORCECOLOR ), !!( style & UI_INMOTION ), wrapX, charh + gap, style );
@@ -623,11 +582,7 @@ float CG_DrawStrlenCommon( const char *str, int style, const fontInfo_t *font, i
 	charh = font->pointSize;
 
 	if ( !( style & UI_NOSCALE ) && cg.cur_lc ) {
-		if ( cg.numViewports != 1 ) {
-			charh *= cg_splitviewTextScale.value;
-		} else {
-			charh *= cg_hudTextScale.value;
-		}
+		charh *= CG_TextScale();
 	}
 
 	return Text_Width( str, font, charh / 48.0f, maxchars );
@@ -712,11 +667,7 @@ int CG_DrawStringLineHeight( int style ) {
 	lineHeight = charh + gap;
 
 	if ( !( style & UI_NOSCALE ) && cg.cur_lc ) {
-		if ( cg.numViewports != 1 ) {
-			lineHeight *= cg_splitviewTextScale.value;
-		} else {
-			lineHeight *= cg_hudTextScale.value;
-		}
+		lineHeight *= CG_TextScale();
 	}
 
 	return lineHeight;
